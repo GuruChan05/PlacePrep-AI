@@ -17,117 +17,225 @@ import {
   Sparkles,
   GraduationCap,
   Menu,
-  X
+  X,
+  Users,
+  UserRound,
+  ClipboardList
 } from "lucide-react";
 
 const API =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
+const emptyForm = {
+  name: "",
+  email: "",
+  password: "",
+  roll_number: "",
+  degree: "B.E.",
+  department: "",
+  batch: "",
+  year_of_study: "3"
+};
+
 function App() {
   const [mode, setMode] = useState("login");
+  const [authRole, setAuthRole] = useState("student");
+
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
 
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
-  const [uploadingResume, setUploadingResume] = useState(false);
 
   const [active, setActive] = useState("Overview");
-  const [drives, setDrives] = useState([]);
   const [mobileMenu, setMobileMenu] = useState(false);
 
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    password: ""
+  const [form, setForm] = useState(emptyForm);
+
+  const [drives, setDrives] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [students, setStudents] = useState([]);
+
+  const [driveForm, setDriveForm] = useState({
+    company_name: "",
+    job_role: "",
+    description: "",
+    eligibility: "",
+    package: "",
+    application_deadline: ""
   });
 
-  // Resume analyzer states
   const [resumeText, setResumeText] = useState("");
   const [jobText, setJobText] = useState("");
   const [analysis, setAnalysis] = useState(null);
-  const [uploadedFileName, setUploadedFileName] = useState("");
-
-  // Placement predictor state
   const [prediction, setPrediction] = useState(null);
 
-  // Authentication session
+  // --------------------------------------------------
+  // AUTH SESSION
+  // --------------------------------------------------
+
   useEffect(() => {
-    if (!supabase) return;
+    let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      const current = data.session?.user;
+    async function checkSession() {
+      const { data, error } = await supabase.auth.getSession();
 
-      if (current) {
-        loadUser(current);
+      if (error) {
+        setNotice(error.message);
+        return;
+      }
+
+      if (mounted && data.session?.user) {
+        await loadUser(data.session.user);
+      }
+    }
+
+    checkSession();
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        void loadUser(session.user);
+      } else {
+        setUser(null);
+        setProfile(null);
       }
     });
 
-    const { data: listener } =
-      supabase.auth.onAuthStateChange((_event, session) => {
-        if (session?.user) {
-          loadUser(session.user);
-        } else {
-          setUser(null);
-          setProfile(null);
-        }
-      });
-
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   async function loadUser(current) {
     setUser(current);
 
     try {
-      setProfile(await getProfile(current.id));
-    } catch {
-      setProfile({
-        full_name:
-          current.user_metadata?.full_name || current.email,
-        role: "student"
-      });
+      const savedProfile = await getProfile(current.id);
+
+      setProfile(savedProfile);
+    } catch (error) {
+      setProfile(null);
+      setNotice(
+        "Your account exists, but your student profile could not be loaded. Check the Supabase profiles table."
+      );
     }
   }
 
-  // Login and registration
-  async function submitAuth(e) {
-    e.preventDefault();
+  // --------------------------------------------------
+  // LOGIN AND REGISTRATION
+  // --------------------------------------------------
+
+  function updateForm(field, value) {
+    setForm((previous) => ({
+      ...previous,
+      [field]: value
+    }));
+  }
+
+  async function submitAuth(event) {
+    event.preventDefault();
 
     setLoading(true);
     setNotice("");
 
     try {
       if (mode === "signup") {
+        if (authRole !== "student") {
+          throw new Error(
+            "Staff accounts must be created or authorized by an administrator."
+          );
+        }
+
+        const studentDetails = {
+          roll_number: form.roll_number,
+          degree: form.degree,
+          department: form.department,
+          batch: form.batch,
+          year_of_study: form.year_of_study
+        };
+
         const result = await registerUser(
           form.name,
+          form.email,
+          form.password,
+          studentDetails
+        );
+
+        if (result.session) {
+          setNotice("Student account created successfully.");
+        } else {
+          setNotice(
+            "Account created. Check your email if confirmation is enabled."
+          );
+        }
+      } else {
+        const result = await loginUser(
           form.email,
           form.password
         );
 
-        setNotice(
-          result.session
-            ? "Account created. You are signed in."
-            : "Account created. Check your email to confirm your account."
-        );
-      } else {
-        await loginUser(form.email, form.password);
-        setNotice("Signed in successfully.");
+        const loggedInUser = result.user;
+
+        if (!loggedInUser) {
+          throw new Error("Login failed. Please try again.");
+        }
+
+        const savedProfile = await getProfile(loggedInUser.id);
+
+        const actualRole =
+          savedProfile.role === "coordinator"
+            ? "staff"
+            : "student";
+
+        if (actualRole !== authRole) {
+          await logoutUser();
+
+          throw new Error(
+            authRole === "staff"
+              ? "This account does not have staff access. Contact your administrator."
+              : "This is a staff account. Select Staff Login."
+          );
+        }
+
+        setProfile(savedProfile);
+        setUser(loggedInUser);
+        setActive("Overview");
+        setNotice("Welcome to PlacePrep AI.");
       }
-    } catch (err) {
-      setNotice(err.message);
+    } catch (error) {
+      setNotice(error.message || "Authentication failed.");
     } finally {
       setLoading(false);
     }
   }
 
-  // Load placement drives
-  async function loadDrives() {
-    if (!supabase) {
-      setDrives([]);
-      return;
-    }
+  async function signOut() {
+    try {
+      await logoutUser();
 
+      setUser(null);
+      setProfile(null);
+      setActive("Overview");
+      setNotice("Signed out successfully.");
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }
+
+  // --------------------------------------------------
+  // ROLE HELPERS
+  // --------------------------------------------------
+
+  const isStaff = profile?.role === "coordinator";
+
+  // --------------------------------------------------
+  // LOAD PLACEMENT DRIVES
+  // --------------------------------------------------
+
+  async function loadDrives() {
     const { data, error } = await supabase
       .from("drives")
       .select("*")
@@ -135,108 +243,186 @@ function App() {
 
     if (error) {
       setNotice(error.message);
+      return;
+    }
+
+    setDrives(data || []);
+  }
+
+  // --------------------------------------------------
+  // LOAD STAFF DATA
+  // --------------------------------------------------
+
+  async function loadStaffData() {
+    if (!isStaff) return;
+
+    const [applicationResult, studentResult] =
+      await Promise.all([
+        supabase
+          .from("applications")
+          .select("*")
+          .order("created_at", { ascending: false }),
+
+        supabase
+          .from("profiles")
+          .select("*")
+          .eq("role", "student")
+          .order("full_name")
+      ]);
+
+    if (applicationResult.error) {
+      setNotice(applicationResult.error.message);
     } else {
-      setDrives(data || []);
+      setApplications(applicationResult.data || []);
+    }
+
+    if (studentResult.error) {
+      setNotice(studentResult.error.message);
+    } else {
+      setStudents(studentResult.data || []);
     }
   }
 
   useEffect(() => {
-    if (user) loadDrives();
-  }, [user]);
+    if (!user || !profile) return;
 
-  // Apply for placement drive
+    loadDrives();
+
+    if (profile.role === "coordinator") {
+      loadStaffData();
+    }
+  }, [user, profile]);
+
+  // --------------------------------------------------
+  // STUDENT APPLICATION
+  // --------------------------------------------------
+
   async function apply(driveId) {
-    if (!user) return;
+    if (!user || isStaff) return;
+
+    const { data: existing, error: checkError } =
+      await supabase
+        .from("applications")
+        .select("id")
+        .eq("student_id", user.id)
+        .eq("drive_id", driveId)
+        .maybeSingle();
+
+    if (checkError) {
+      setNotice(checkError.message);
+      return;
+    }
+
+    if (existing) {
+      setNotice("You have already applied for this drive.");
+      return;
+    }
 
     const { error } = await supabase
       .from("applications")
       .insert({
         student_id: user.id,
-        drive_id: driveId
+        drive_id: driveId,
+        status: "Applied"
       });
 
-    setNotice(
-      error ? error.message : "Application submitted."
-    );
+    if (error) {
+      setNotice(error.message);
+    } else {
+      setNotice("Your application was submitted successfully.");
+    }
   }
 
-  // Upload and extract PDF resume
-  async function handleResumeUpload(e) {
-    const file = e.target.files?.[0];
+  // --------------------------------------------------
+  // STAFF: CREATE PLACEMENT DRIVE
+  // --------------------------------------------------
 
-    if (!file) return;
+  async function createDrive(event) {
+    event.preventDefault();
 
-    if (
-      file.type !== "application/pdf" &&
-      !file.name.toLowerCase().endsWith(".pdf")
-    ) {
-      setNotice("Please select a PDF file.");
-      e.target.value = "";
+    if (!isStaff) {
+      setNotice("You are not authorized to create placement drives.");
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      setNotice("PDF size must be below 5 MB.");
-      e.target.value = "";
-      return;
-    }
-
-    setUploadingResume(true);
-    setNotice("");
+    setLoading(true);
 
     try {
-      const formData = new FormData();
+      const { error } = await supabase
+        .from("drives")
+        .insert({
+          company_name: driveForm.company_name.trim(),
+          job_role: driveForm.job_role.trim(),
+          description: driveForm.description,
+          eligibility: driveForm.eligibility,
+          package: driveForm.package,
+          application_deadline:
+            driveForm.application_deadline || null,
+          status: "Open",
+          created_by: user.id
+        });
 
-      formData.append("file", file);
+      if (error) throw error;
 
-      const response = await fetch(
-        `${API}/api/resume/upload`,
-        {
-          method: "POST",
-          body: formData
-        }
-      );
+      setDriveForm({
+        company_name: "",
+        job_role: "",
+        description: "",
+        eligibility: "",
+        package: "",
+        application_deadline: ""
+      });
 
-      const result = await response.json();
+      setNotice("Placement drive published successfully.");
 
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.detail || "Resume upload failed."
-        );
-      }
-
-      if (!result.extracted_text?.trim()) {
-        throw new Error(
-          "No readable text was found in this PDF."
-        );
-      }
-
-      setResumeText(result.extracted_text);
-      setUploadedFileName(result.filename || file.name);
-      setAnalysis(null);
-
-      setNotice(
-        "Resume uploaded and text extracted successfully!"
-      );
-    } catch (err) {
-      console.error("Resume upload error:", err);
-      setNotice(err.message || "Unable to upload resume.");
+      await loadDrives();
+    } catch (error) {
+      setNotice(error.message);
     } finally {
-      setUploadingResume(false);
-      e.target.value = "";
+      setLoading(false);
     }
   }
 
-  // Analyze resume against job description
-  async function analyzeResume(e) {
-    e.preventDefault();
+  // --------------------------------------------------
+  // STAFF: UPDATE APPLICATION STATUS
+  // --------------------------------------------------
+
+  async function updateApplicationStatus(applicationId, status) {
+    if (!isStaff) return;
+
+    const { error } = await supabase
+      .from("applications")
+      .update({ status })
+      .eq("id", applicationId);
+
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+
+    setApplications((previous) =>
+      previous.map((application) =>
+        application.id === applicationId
+          ? { ...application, status }
+          : application
+      )
+    );
+
+    setNotice("Application status updated.");
+  }
+
+  // --------------------------------------------------
+  // RESUME ANALYZER
+  // --------------------------------------------------
+
+  async function analyzeResume(event) {
+    event.preventDefault();
 
     setLoading(true);
     setAnalysis(null);
-    setNotice("");
 
     try {
-      const res = await fetch(
+      const response = await fetch(
         `${API}/api/ml/resume-match`,
         {
           method: "POST",
@@ -250,41 +436,44 @@ function App() {
         }
       );
 
-      const json = await res.json();
+      const result = await response.json();
 
-      if (!res.ok) {
+      if (!response.ok) {
         throw new Error(
-          json.detail || "Resume analysis failed."
+          result.detail || "Resume analysis failed."
         );
       }
 
-      setAnalysis(json);
-    } catch (err) {
-      setNotice(err.message);
+      setAnalysis(result);
+    } catch (error) {
+      setNotice(error.message);
     } finally {
       setLoading(false);
     }
   }
 
-  // Placement prediction
-  async function predictPlacement(e) {
-    e.preventDefault();
+  // --------------------------------------------------
+  // PLACEMENT PREDICTOR
+  // --------------------------------------------------
+
+  async function predictPlacement(event) {
+    event.preventDefault();
 
     setLoading(true);
     setPrediction(null);
 
-    const fd = new FormData(e.currentTarget);
+    const data = new FormData(event.currentTarget);
 
     try {
       const payload = {
-        cgpa: Number(fd.get("cgpa")),
-        aptitude_score: Number(fd.get("aptitude")),
-        coding_score: Number(fd.get("coding")),
-        projects: Number(fd.get("projects")),
-        internships: Number(fd.get("internships"))
+        cgpa: Number(data.get("cgpa")),
+        aptitude_score: Number(data.get("aptitude")),
+        coding_score: Number(data.get("coding")),
+        projects: Number(data.get("projects")),
+        internships: Number(data.get("internships"))
       };
 
-      const res = await fetch(
+      const response = await fetch(
         `${API}/api/ml/placement-predict`,
         {
           method: "POST",
@@ -295,43 +484,34 @@ function App() {
         }
       );
 
-      const json = await res.json();
+      const result = await response.json();
 
-      if (!res.ok) {
+      if (!response.ok) {
         throw new Error(
-          json.detail || "Prediction failed."
+          result.detail || "Placement prediction failed."
         );
       }
 
-      setPrediction(json);
-    } catch (err) {
-      setNotice(err.message);
+      setPrediction(result);
+    } catch (error) {
+      setNotice(error.message);
     } finally {
       setLoading(false);
     }
   }
 
-  // Sign out
-  async function signOut() {
-    try {
-      await logoutUser();
-      setNotice("Signed out.");
-    } catch (err) {
-      setNotice(err.message);
-    }
-  }
+  // --------------------------------------------------
+  // STUDENT AUTH SCREEN
+  // --------------------------------------------------
 
-  // Login screen
   if (!user) {
     return (
       <div className="auth-shell">
         <div className="auth-card">
-
           <div className="brand">
             <div className="brand-icon">
               <GraduationCap />
             </div>
-
             <span>
               PlacePrep<span className="accent"> AI</span>
             </span>
@@ -343,7 +523,7 @@ function App() {
 
           <h1>
             {mode === "signup"
-              ? "Create your account"
+              ? "Create your student account"
               : "Welcome back"}
           </h1>
 
@@ -351,40 +531,140 @@ function App() {
             A smarter workspace for placement preparation.
           </p>
 
+          <div className="role-selector">
+            <button
+              type="button"
+              className={
+                authRole === "student" ? "role-option active" : "role-option"
+              }
+              onClick={() => {
+                setAuthRole("student");
+                setNotice("");
+              }}
+            >
+              <GraduationCap size={20} />
+              Student
+            </button>
+
+            <button
+              type="button"
+              className={
+                authRole === "staff" ? "role-option active" : "role-option"
+              }
+              onClick={() => {
+                setAuthRole("staff");
+                setMode("login");
+                setNotice("");
+              }}
+            >
+              <BriefcaseBusiness size={20} />
+              Staff
+            </button>
+          </div>
+
           <form
             onSubmit={submitAuth}
             className="form-stack"
           >
-            {mode === "signup" && (
-              <label>
-                Full name
+            {mode === "signup" && authRole === "student" && (
+              <>
+                <label>
+                  Full name
+                  <input
+                    required
+                    value={form.name}
+                    onChange={(event) =>
+                      updateForm("name", event.target.value)
+                    }
+                    placeholder="Enter your full name"
+                  />
+                </label>
 
-                <input
-                  required
-                  value={form.name}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      name: e.target.value
-                    })
-                  }
-                  placeholder="Your full name"
-                />
-              </label>
+                <label>
+                  Roll number
+                  <input
+                    required
+                    value={form.roll_number}
+                    onChange={(event) =>
+                      updateForm("roll_number", event.target.value)
+                    }
+                    placeholder="Example: 22CS001"
+                  />
+                </label>
+
+                <div className="field-grid">
+                  <label>
+                    Degree
+                    <select
+                      required
+                      value={form.degree}
+                      onChange={(event) =>
+                        updateForm("degree", event.target.value)
+                      }
+                    >
+                      <option value="B.E.">B.E.</option>
+                      <option value="B.Tech">B.Tech</option>
+                      <option value="B.Sc">B.Sc</option>
+                      <option value="BCA">BCA</option>
+                      <option value="M.E.">M.E.</option>
+                      <option value="M.Tech">M.Tech</option>
+                      <option value="MCA">MCA</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Year of study
+                    <select
+                      required
+                      value={form.year_of_study}
+                      onChange={(event) =>
+                        updateForm("year_of_study", event.target.value)
+                      }
+                    >
+                      <option value="1">1st Year</option>
+                      <option value="2">2nd Year</option>
+                      <option value="3">3rd Year</option>
+                      <option value="4">4th Year</option>
+                      <option value="5">5th Year</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label>
+                  Department
+                  <input
+                    required
+                    value={form.department}
+                    onChange={(event) =>
+                      updateForm("department", event.target.value)
+                    }
+                    placeholder="Example: Computer Science and Engineering"
+                  />
+                </label>
+
+                <label>
+                  Batch
+                  <input
+                    required
+                    value={form.batch}
+                    onChange={(event) =>
+                      updateForm("batch", event.target.value)
+                    }
+                    placeholder="Example: 2024-2028"
+                  />
+                </label>
+              </>
             )}
 
             <label>
               Email address
-
               <input
                 required
                 type="email"
                 value={form.email}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    email: e.target.value
-                  })
+                onChange={(event) =>
+                  updateForm("email", event.target.value)
                 }
                 placeholder="you@example.com"
               />
@@ -392,17 +672,13 @@ function App() {
 
             <label>
               Password
-
               <input
                 required
                 minLength="6"
                 type="password"
                 value={form.password}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    password: e.target.value
-                  })
+                onChange={(event) =>
+                  updateForm("password", event.target.value)
                 }
                 placeholder="At least 6 characters"
               />
@@ -415,65 +691,103 @@ function App() {
               {loading
                 ? "Please wait..."
                 : mode === "signup"
-                ? "Create account"
-                : "Sign in"}
+                  ? "Create student account"
+                  : authRole === "staff"
+                    ? "Staff sign in"
+                    : "Student sign in"}
             </button>
           </form>
 
           {notice && (
-            <div className="notice">{notice}</div>
+            <div className="notice">
+              {notice}
+            </div>
           )}
 
-          <p className="switch">
-            {mode === "signup"
-              ? "Already have an account?"
-              : "New to PlacePrep AI?"}
-
-            {" "}
-
-            <button
-              className="text-button"
-              onClick={() => {
-                setMode(
-                  mode === "signup" ? "login" : "signup"
-                );
-                setNotice("");
-              }}
-            >
+          {authRole === "student" && (
+            <p className="switch">
               {mode === "signup"
-                ? "Sign in"
-                : "Create account"}
-            </button>
-          </p>
+                ? "Already have an account?"
+                : "New to PlacePrep AI?"}
 
-          <p className="tiny">
-            Public registration creates student accounts.
-            Coordinator access is assigned by an administrator.
-          </p>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setMode(
+                    mode === "signup" ? "login" : "signup"
+                  );
+                  setNotice("");
+                }}
+              >
+                {mode === "signup"
+                  ? "Sign in"
+                  : "Create account"}
+              </button>
+            </p>
+          )}
 
+          {authRole === "staff" && (
+            <p className="tiny">
+              Staff access is provided by the placement administrator.
+              Public student registration cannot create staff accounts.
+            </p>
+          )}
         </div>
       </div>
     );
   }
 
-  // Navigation
-  const nav = [
+  // --------------------------------------------------
+  // PROFILE LOADING
+  // --------------------------------------------------
+
+  if (!profile) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h2>Loading your profile...</h2>
+          <p className="muted">
+            If this takes too long, check your Supabase profiles table.
+          </p>
+          <button className="secondary" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // --------------------------------------------------
+  // ROLE-BASED NAVIGATION
+  // --------------------------------------------------
+
+  const studentNav = [
     ["Overview", LayoutDashboard],
     ["Placement Drives", BriefcaseBusiness],
+    ["My Profile", UserRound],
     ["Resume Analyzer", FileText],
     ["Placement Predictor", Sparkles],
     ["Mock Interview", Mic]
   ];
 
+  const staffNav = [
+    ["Overview", LayoutDashboard],
+    ["Manage Drives", BriefcaseBusiness],
+    ["Applications", ClipboardList],
+    ["Students", Users]
+  ];
+
+  const nav = isStaff ? staffNav : studentNav;
+
+  // --------------------------------------------------
+  // MAIN DASHBOARD
+  // --------------------------------------------------
+
   return (
     <div className="app-shell">
-
-      {/* Sidebar */}
-      <aside
-        className={`sidebar ${mobileMenu ? "show" : ""}`}
-      >
+      <aside className={`sidebar ${mobileMenu ? "show" : ""}`}>
         <div className="brand">
-
           <div className="brand-icon">
             <GraduationCap />
           </div>
@@ -488,11 +802,10 @@ function App() {
           >
             <X />
           </button>
-
         </div>
 
         <div className="nav-label">
-          WORKSPACE
+          {isStaff ? "STAFF WORKSPACE" : "STUDENT WORKSPACE"}
         </div>
 
         {nav.map(([label, Icon]) => (
@@ -505,8 +818,18 @@ function App() {
               setActive(label);
               setMobileMenu(false);
 
-              if (label === "Placement Drives") {
+              if (
+                label === "Placement Drives" ||
+                label === "Manage Drives"
+              ) {
                 loadDrives();
+              }
+
+              if (
+                label === "Applications" ||
+                label === "Students"
+              ) {
+                loadStaffData();
               }
             }}
           >
@@ -516,43 +839,30 @@ function App() {
         ))}
 
         <div className="sidebar-bottom">
-
           <div className="profile-mini">
-
             <div className="avatar">
-              {(profile?.full_name || "S")
+              {(profile.full_name || "U")
                 .slice(0, 1)
                 .toUpperCase()}
             </div>
 
             <div>
-              <strong>
-                {profile?.full_name || user.email}
-              </strong>
-
+              <strong>{profile.full_name || user.email}</strong>
               <small>
-                {profile?.role || "student"}
+                {isStaff ? "Staff / Coordinator" : "Student"}
               </small>
             </div>
-
           </div>
 
-          <button
-            className="nav-item"
-            onClick={signOut}
-          >
+          <button className="nav-item" onClick={signOut}>
             <LogOut size={18} />
             Sign out
           </button>
-
         </div>
       </aside>
 
-      {/* Main content */}
       <main className="main">
-
         <header className="topbar">
-
           <button
             className="menu-button"
             onClick={() => setMobileMenu(true)}
@@ -562,16 +872,14 @@ function App() {
 
           <div>
             <div className="eyebrow">
-              PLACEPREP AI / STUDENT WORKSPACE
+              PLACEPREP AI / {isStaff ? "STAFF" : "STUDENT"} WORKSPACE
             </div>
-
             <h2>{active}</h2>
           </div>
 
           <div className="top-user">
             ● <span>Workspace active</span>
           </div>
-
         </header>
 
         {notice && (
@@ -579,42 +887,54 @@ function App() {
             className="notice dismiss"
             onClick={() => setNotice("")}
           >
-            {notice} <span>×</span>
+            {notice}
+            <span>×</span>
           </div>
         )}
 
-        {/* Overview */}
+        {/* ---------------------------------------- */}
+        {/* OVERVIEW */}
+        {/* ---------------------------------------- */}
+
         {active === "Overview" && (
           <>
             <section className="welcome panel">
-
               <div>
                 <div className="eyebrow">
-                  YOUR NEXT OPPORTUNITY STARTS HERE
+                  {isStaff
+                    ? "PLACEMENT MANAGEMENT WORKSPACE"
+                    : "YOUR NEXT OPPORTUNITY STARTS HERE"}
                 </div>
 
                 <h1>
-                  Prepare with purpose,
+                  {isStaff
+                    ? "Manage placements,"
+                    : "Prepare with purpose,"}
                   <br />
-
                   <span className="gradient-text">
-                    get placed with confidence.
+                    {isStaff
+                      ? "empower student careers."
+                      : "get placed with confidence."}
                   </span>
                 </h1>
 
                 <p className="muted">
-                  Track opportunities, understand your
-                  skill gaps and practice for interviews
-                  in one place.
+                  {isStaff
+                    ? "Publish placement drives, monitor applications and support students."
+                    : "Track opportunities, understand your skill gaps and practice for interviews in one place."}
                 </p>
 
                 <button
                   className="primary"
                   onClick={() =>
-                    setActive("Placement Drives")
+                    setActive(
+                      isStaff ? "Manage Drives" : "Placement Drives"
+                    )
                   }
                 >
-                  Explore placement drives
+                  {isStaff
+                    ? "Manage placement drives"
+                    : "Explore placement drives"}
                 </button>
               </div>
 
@@ -622,354 +942,552 @@ function App() {
                 <Sparkles size={52} />
                 <span>AI POWERED</span>
               </div>
-
             </section>
 
-            <div className="section-heading">
-              <div>
-                <h3>Your preparation workspace</h3>
+            {isStaff ? (
+              <div className="dashboard-stats">
+                <div className="panel stat-card">
+                  <BriefcaseBusiness />
+                  <span>Total drives</span>
+                  <strong>{drives.length}</strong>
+                </div>
 
-                <p className="muted">
-                  Tools to help you move closer to
-                  your career goals.
-                </p>
+                <div className="panel stat-card">
+                  <ClipboardList />
+                  <span>Total applications</span>
+                  <strong>{applications.length}</strong>
+                </div>
+
+                <div className="panel stat-card">
+                  <Users />
+                  <span>Registered students</span>
+                  <strong>{students.length}</strong>
+                </div>
               </div>
-            </div>
-
-            <div className="feature-grid">
-
-              {[
-                [
-                  "Placement Drives",
-                  "Explore and track open opportunities",
-                  "BriefcaseBusiness"
-                ],
-                [
-                  "Resume Analyzer",
-                  "Compare your resume with a job description",
-                  "FileText"
-                ],
-                [
-                  "Placement Predictor",
-                  "Explore an experimental ML estimate",
-                  "Sparkles"
-                ],
-                [
-                  "Mock Interview",
-                  "Connect your Vapi assistant when ready",
-                  "Mic"
-                ]
-              ].map(([title, desc]) => (
+            ) : (
+              <div className="panel content-panel">
+                <h3>Welcome, {profile.full_name}</h3>
+                <p className="muted">
+                  Your academic details are saved in your student profile.
+                </p>
                 <button
-                  className="feature-card"
-                  key={title}
-                  onClick={() => setActive(title)}
+                  className="secondary"
+                  onClick={() => setActive("My Profile")}
                 >
-                  <div className="feature-icon">
-                    <Sparkles />
-                  </div>
-
-                  <h3>{title}</h3>
-                  <p>{desc}</p>
-
-                  <span>Open tool →</span>
+                  View my profile
                 </button>
-              ))}
-
-            </div>
+              </div>
+            )}
           </>
         )}
 
-        {/* Placement Drives */}
-        {active === "Placement Drives" && (
-          <section className="panel content-panel">
+        {/* ---------------------------------------- */}
+        {/* STUDENT PROFILE */}
+        {/* ---------------------------------------- */}
 
+        {active === "My Profile" && !isStaff && (
+          <section className="panel content-panel">
             <div className="section-heading">
               <div>
-                <h3>Available opportunities</h3>
-
+                <h3>My student profile</h3>
                 <p className="muted">
-                  Placement drives posted by your coordinator.
+                  Your personal and academic information.
+                </p>
+              </div>
+              <span className="tag">Student</span>
+            </div>
+
+            <div className="profile-grid">
+              <div>
+                <span>Full name</span>
+                <strong>{profile.full_name || "Not provided"}</strong>
+              </div>
+
+              <div>
+                <span>Roll number</span>
+                <strong>{profile.roll_number || "Not provided"}</strong>
+              </div>
+
+              <div>
+                <span>Email</span>
+                <strong>{profile.email || user.email}</strong>
+              </div>
+
+              <div>
+                <span>Degree</span>
+                <strong>{profile.degree || "Not provided"}</strong>
+              </div>
+
+              <div>
+                <span>Department</span>
+                <strong>{profile.department || "Not provided"}</strong>
+              </div>
+
+              <div>
+                <span>Batch</span>
+                <strong>{profile.batch || "Not provided"}</strong>
+              </div>
+
+              <div>
+                <span>Year of study</span>
+                <strong>
+                  {profile.year_of_study
+                    ? `${profile.year_of_study} Year`
+                    : "Not provided"}
+                </strong>
+              </div>
+
+              <div>
+                <span>Account role</span>
+                <strong>Student</strong>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ---------------------------------------- */}
+        {/* STUDENT PLACEMENT DRIVES */}
+        {/* ---------------------------------------- */}
+
+        {active === "Placement Drives" && !isStaff && (
+          <section className="panel content-panel">
+            <div className="section-heading">
+              <div>
+                <h3>Available placement opportunities</h3>
+                <p className="muted">
+                  Drives published by your placement coordinator.
                 </p>
               </div>
 
-              <button
-                className="secondary"
-                onClick={loadDrives}
-              >
+              <button className="secondary" onClick={loadDrives}>
                 Refresh
               </button>
             </div>
 
             {drives.length === 0 ? (
               <p className="empty">
-                No drives found yet. Once your coordinator
-                posts a drive, it will appear here.
+                No placement drives found yet.
               </p>
             ) : (
-              drives.map((d) => (
-                <div
-                  className="drive-row"
-                  key={d.id}
-                >
+              drives.map((drive) => (
+                <div className="drive-row" key={drive.id}>
                   <div>
-                    <span className="tag">
-                      {d.status}
-                    </span>
-
-                    <h3>{d.company_name}</h3>
-                    <p>{d.job_role}</p>
-
+                    <span className="tag">{drive.status}</span>
+                    <h3>{drive.company_name}</h3>
+                    <p>{drive.job_role}</p>
                     <small>
-                      {d.package || "Package not specified"}
+                      {drive.package || "Package not specified"}
                       {" · "}
-                      Deadline:{" "}
-                      {d.application_deadline || "Not specified"}
+                      Deadline: {drive.application_deadline || "Not specified"}
                     </small>
+                    {drive.description && (
+                      <p>{drive.description}</p>
+                    )}
                   </div>
 
                   <button
                     className="primary"
-                    onClick={() => apply(d.id)}
+                    onClick={() => apply(drive.id)}
                   >
                     Apply
                   </button>
                 </div>
               ))
             )}
-
           </section>
         )}
 
-        {/* Resume Analyzer */}
-        {active === "Resume Analyzer" && (
-          <section className="panel content-panel">
+        {/* ---------------------------------------- */}
+        {/* STAFF: MANAGE DRIVES */}
+        {/* ---------------------------------------- */}
 
-            <h3>AI Resume Match Analyzer</h3>
+        {active === "Manage Drives" && isStaff && (
+          <section className="panel content-panel">
+            <h3>Publish a placement drive</h3>
 
             <p className="muted">
-              Upload your resume as a PDF or paste your
-              resume text. Compare it with a job description
-              to understand your skill overlap.
+              Add a company opportunity for students.
             </p>
 
-            {/* PDF Upload */}
-            <div className="resume-upload">
-
-              <label htmlFor="resume-pdf">
-                <FileText size={20} />
-                Upload Your Resume (PDF)
+            <form className="form-stack" onSubmit={createDrive}>
+              <label>
+                Company name
+                <input
+                  required
+                  value={driveForm.company_name}
+                  onChange={(event) =>
+                    setDriveForm({
+                      ...driveForm,
+                      company_name: event.target.value
+                    })
+                  }
+                  placeholder="Example: Infosys"
+                />
               </label>
 
-              <input
-                id="resume-pdf"
-                type="file"
-                accept=".pdf,application/pdf"
-                onChange={handleResumeUpload}
-                disabled={uploadingResume}
-              />
-
-              {uploadingResume && (
-                <p className="muted">
-                  Extracting resume text. Please wait...
-                </p>
-              )}
-
-              {uploadedFileName && (
-                <p className="muted">
-                  Uploaded successfully: {uploadedFileName}
-                </p>
-              )}
-
-              <small>
-                PDF only · Maximum file size: 5 MB
-              </small>
-
-            </div>
-
-            {/* Resume and Job Description */}
-            <form
-              className="two-col"
-              onSubmit={analyzeResume}
-            >
-
               <label>
-                Resume text
-
-                <textarea
+                Job role
+                <input
                   required
-                  rows="10"
-                  value={resumeText}
-                  onChange={(e) => {
-                    setResumeText(e.target.value);
-                    setAnalysis(null);
-                    setUploadedFileName("");
-                  }}
-                  placeholder="Upload your PDF or paste your resume content here..."
+                  value={driveForm.job_role}
+                  onChange={(event) =>
+                    setDriveForm({
+                      ...driveForm,
+                      job_role: event.target.value
+                    })
+                  }
+                  placeholder="Example: Software Engineer"
                 />
               </label>
 
               <label>
                 Job description
-
                 <textarea
-                  required
-                  rows="10"
-                  value={jobText}
-                  onChange={(e) => {
-                    setJobText(e.target.value);
-                    setAnalysis(null);
-                  }}
-                  placeholder="Paste the job description here..."
+                  rows="4"
+                  value={driveForm.description}
+                  onChange={(event) =>
+                    setDriveForm({
+                      ...driveForm,
+                      description: event.target.value
+                    })
+                  }
+                  placeholder="Enter job description"
                 />
               </label>
 
-              <button
-                className="primary"
-                disabled={
-                  loading ||
-                  uploadingResume ||
-                  !resumeText.trim() ||
-                  !jobText.trim()
-                }
-              >
-                {loading
-                  ? "Analyzing..."
-                  : "Analyze Resume Match"}
-              </button>
+              <label>
+                Eligibility criteria
+                <textarea
+                  rows="3"
+                  value={driveForm.eligibility}
+                  onChange={(event) =>
+                    setDriveForm({
+                      ...driveForm,
+                      eligibility: event.target.value
+                    })
+                  }
+                  placeholder="Example: CGPA 7.0 and above"
+                />
+              </label>
 
+              <div className="field-grid">
+                <label>
+                  Package
+                  <input
+                    value={driveForm.package}
+                    onChange={(event) =>
+                      setDriveForm({
+                        ...driveForm,
+                        package: event.target.value
+                      })
+                    }
+                    placeholder="Example: 6 LPA"
+                  />
+                </label>
+
+                <label>
+                  Application deadline
+                  <input
+                    type="date"
+                    value={driveForm.application_deadline}
+                    onChange={(event) =>
+                      setDriveForm({
+                        ...driveForm,
+                        application_deadline: event.target.value
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              <button className="primary" disabled={loading}>
+                {loading ? "Publishing..." : "Publish drive"}
+              </button>
             </form>
 
-            {/* Analysis Results */}
-            {analysis && (
-              <div className="result">
+            <div className="section-heading">
+              <h3>Published drives</h3>
+              <button className="secondary" onClick={loadDrives}>
+                Refresh
+              </button>
+            </div>
 
-                <h3>
-                  Resume Similarity Score:{" "}
-                  {analysis.match_score}%
-                </h3>
-
-                <p>
-                  Matched skills:
-                  {" "}
-                  {(analysis.matched_skills || []).join(", ")
-                    || "None detected"}
-                </p>
-
-                <p>
-                  Missing skills:
-                  {" "}
-                  {(analysis.missing_skills || []).join(", ")
-                    || "None detected"}
-                </p>
-
-                {analysis.recommendation && (
-                  <p>
-                    Recommendation:{" "}
-                    {analysis.recommendation}
-                  </p>
-                )}
-
+            {drives.map((drive) => (
+              <div className="drive-row" key={drive.id}>
+                <div>
+                  <span className="tag">{drive.status}</span>
+                  <h3>{drive.company_name}</h3>
+                  <p>{drive.job_role}</p>
+                </div>
               </div>
-            )}
-
+            ))}
           </section>
         )}
 
-        {/* Placement Predictor */}
-        {active === "Placement Predictor" && (
-          <section className="panel content-panel">
+        {/* ---------------------------------------- */}
+        {/* STAFF: APPLICATIONS */}
+        {/* ---------------------------------------- */}
 
-            <h3>Experimental Placement Estimate</h3>
+        {active === "Applications" && isStaff && (
+          <section className="panel content-panel">
+            <div className="section-heading">
+              <div>
+                <h3>Student applications</h3>
+                <p className="muted">
+                  Review applications and update their status.
+                </p>
+              </div>
+
+              <button className="secondary" onClick={loadStaffData}>
+                Refresh
+              </button>
+            </div>
+
+            {applications.length === 0 ? (
+              <p className="empty">
+                No applications have been submitted yet.
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Student ID</th>
+                      <th>Drive ID</th>
+                      <th>Status</th>
+                      <th>Update status</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {applications.map((application) => (
+                      <tr key={application.id}>
+                        <td>{application.student_id}</td>
+                        <td>{application.drive_id}</td>
+                        <td>{application.status}</td>
+                        <td>
+                          <select
+                            value={application.status || "Applied"}
+                            onChange={(event) =>
+                              updateApplicationStatus(
+                                application.id,
+                                event.target.value
+                              )
+                            }
+                          >
+                            <option value="Applied">Applied</option>
+                            <option value="Shortlisted">Shortlisted</option>
+                            <option value="Selected">Selected</option>
+                            <option value="Rejected">Rejected</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ---------------------------------------- */}
+        {/* STAFF: STUDENT LIST */}
+        {/* ---------------------------------------- */}
+
+        {active === "Students" && isStaff && (
+          <section className="panel content-panel">
+            <div className="section-heading">
+              <div>
+                <h3>Registered students</h3>
+                <p className="muted">
+                  View student academic information.
+                </p>
+              </div>
+
+              <button className="secondary" onClick={loadStaffData}>
+                Refresh
+              </button>
+            </div>
+
+            {students.length === 0 ? (
+              <p className="empty">
+                No student profiles found.
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Roll number</th>
+                      <th>Department</th>
+                      <th>Degree</th>
+                      <th>Batch</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {students.map((student) => (
+                      <tr key={student.id}>
+                        <td>{student.full_name}</td>
+                        <td>{student.roll_number || "-"}</td>
+                        <td>{student.department || "-"}</td>
+                        <td>{student.degree || "-"}</td>
+                        <td>{student.batch || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ---------------------------------------- */}
+        {/* RESUME ANALYZER */}
+        {/* ---------------------------------------- */}
+
+        {active === "Resume Analyzer" && !isStaff && (
+          <section className="panel content-panel">
+            <h3>Resume match analyzer</h3>
 
             <p className="muted">
-              This demo model uses academic and preparation
-              features. It is not a hiring decision or a guarantee.
+              Compare your resume with a job description.
+            </p>
+
+            <form className="two-col" onSubmit={analyzeResume}>
+              <label>
+                Resume text
+                <textarea
+                  required
+                  rows="8"
+                  value={resumeText}
+                  onChange={(event) =>
+                    setResumeText(event.target.value)
+                  }
+                  placeholder="Paste your resume content..."
+                />
+              </label>
+
+              <label>
+                Job description
+                <textarea
+                  required
+                  rows="8"
+                  value={jobText}
+                  onChange={(event) =>
+                    setJobText(event.target.value)
+                  }
+                  placeholder="Paste the job description..."
+                />
+              </label>
+
+              <button className="primary" disabled={loading}>
+                {loading ? "Analyzing..." : "Analyze match"}
+              </button>
+            </form>
+
+            {analysis && (
+              <div className="result">
+                <h3>
+                  Similarity score: {analysis.match_score}%
+                </h3>
+                <p>
+                  Matched skills:{" "}
+                  {(analysis.matched_skills || []).join(", ") || "None detected"}
+                </p>
+                <p>
+                  Missing skills:{" "}
+                  {(analysis.missing_skills || []).join(", ") || "None detected"}
+                </p>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ---------------------------------------- */}
+        {/* PLACEMENT PREDICTOR */}
+        {/* ---------------------------------------- */}
+
+        {active === "Placement Predictor" && !isStaff && (
+          <section className="panel content-panel">
+            <h3>Experimental placement estimate</h3>
+
+            <p className="muted">
+              This demo model uses academic and preparation features.
+              It is not a hiring decision or a guarantee.
             </p>
 
             <form
               className="predict-form"
               onSubmit={predictPlacement}
             >
-
               {[
                 ["cgpa", "CGPA (0–10)", "7.5"],
                 ["aptitude", "Aptitude score (0–100)", "70"],
                 ["coding", "Coding score (0–100)", "65"],
                 ["projects", "Number of projects", "2"],
                 ["internships", "Number of internships", "1"]
-              ].map(([n, l, v]) => (
-                <label key={n}>
-                  {l}
-
+              ].map(([name, label, value]) => (
+                <label key={name}>
+                  {label}
                   <input
-                    name={n}
+                    name={name}
                     type="number"
                     min="0"
-                    max={n === "cgpa" ? 10 : 100}
+                    max={name === "cgpa" ? 10 : 100}
                     step="any"
-                    defaultValue={v}
+                    defaultValue={value}
                     required
                   />
                 </label>
               ))}
 
-              <button
-                className="primary"
-                disabled={loading}
-              >
-                {loading ? "Predicting..." : "Estimate"}
+              <button className="primary" disabled={loading}>
+                {loading ? "Calculating..." : "Estimate"}
               </button>
-
             </form>
 
             {prediction && (
               <div className="result">
-
                 <h3>
                   Model estimate: {prediction.prediction}
                 </h3>
-
                 <p>
-                  Estimated probability:{" "}
-                  {prediction.probability}%
+                  Estimated probability: {prediction.probability}%
                 </p>
-
                 <small>{prediction.warning}</small>
-
               </div>
             )}
-
           </section>
         )}
 
-        {/* Mock Interview */}
-        {active === "Mock Interview" && (
-          <section className="panel content-panel">
+        {/* ---------------------------------------- */}
+        {/* MOCK INTERVIEW */}
+        {/* ---------------------------------------- */}
 
+        {active === "Mock Interview" && !isStaff && (
+          <section className="panel content-panel">
             <div className="feature-icon">
               <Mic />
             </div>
 
-            <h3>AI Voice Mock Interview</h3>
+            <h3>AI voice mock interview</h3>
 
             <p className="muted">
-              Your Vapi assistant can be connected here
-              using your own Vapi public key and assistant ID.
+              Your Vapi assistant can be connected here using your own
+              Vapi public key and assistant ID.
             </p>
 
             <div className="result">
               <strong>Vapi setup pending</strong>
-
               <p>
                 See <code>docs/VAPI_SETUP.md</code>.
                 This project does not include API credentials.
               </p>
             </div>
-
           </section>
         )}
-
       </main>
     </div>
   );
