@@ -1,4 +1,5 @@
-
+import json
+import ollama
 from pathlib import Path
 from io import BytesIO
 import re
@@ -344,3 +345,156 @@ async def upload_resume(file: UploadFile = File(...)):
 
     finally:
         await file.close()
+
+# --------------------------------------------------
+# AI MOCK INTERVIEW EVALUATION - OLLAMA
+# --------------------------------------------------
+
+class InterviewEvaluationRequest(BaseModel):
+    job_role: str = Field(min_length=2, max_length=150)
+    programming_language: str = Field(
+        default="Not specified",
+        max_length=100
+    )
+    difficulty: str = Field(default="Medium", max_length=30)
+    transcript: list[dict] = Field(min_length=2, max_length=100)
+
+
+@app.post("/api/interviews/evaluate")
+def evaluate_interview(request: InterviewEvaluationRequest):
+
+    conversation = []
+
+    for message in request.transcript:
+        role = str(message.get("role", "unknown"))
+
+        content = (
+            message.get("transcript")
+            or message.get("content")
+            or message.get("text")
+            or ""
+        )
+
+        if content:
+            conversation.append(f"{role.upper()}: {content}")
+
+    transcript_text = "\n".join(conversation)
+
+    if len(transcript_text.strip()) < 30:
+        raise HTTPException(
+            status_code=400,
+            detail="Interview transcript is too short."
+        )
+
+    if len(transcript_text) > 30000:
+        raise HTTPException(
+            status_code=413,
+            detail="Interview transcript is too long."
+        )
+
+    prompt = f"""
+You are an expert technical interviewer and placement coach.
+
+Evaluate this student's mock interview fairly.
+
+Job Role: {request.job_role}
+Programming Language: {request.programming_language}
+Difficulty: {request.difficulty}
+
+INTERVIEW TRANSCRIPT:
+{transcript_text}
+
+Return ONLY valid JSON using this structure:
+
+{{
+    "technical_score": 0,
+    "problem_solving_score": 0,
+    "communication_score": 0,
+    "answer_quality_score": 0,
+    "overall_score": 0,
+    "performance_level": "Needs Improvement",
+    "strengths": [],
+    "weaknesses": [],
+    "development_tips": [],
+    "recommended_topics": [],
+    "practice_plan": [],
+    "per_question_feedback": [
+        {{
+            "question": "",
+            "candidate_answer": "",
+            "score": 0,
+            "feedback": "",
+            "improved_answer": "",
+            "key_concepts": []
+        }}
+    ],
+    "summary": ""
+}}
+
+RULES:
+1. Score all categories from 0 to 100.
+2. Evaluate only answers actually given.
+3. Never invent questions or answers.
+4. Give individual feedback for each answer.
+5. Explain mistakes and missing concepts.
+6. Give practical improvement suggestions.
+7. If evidence is insufficient, say so instead of guessing.
+8. Keep feedback encouraging and specific.
+"""
+
+    try:
+        response = ollama.chat(
+            model="llama3.2:3b",
+            messages=[
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            format="json",
+            options={
+                "temperature": 0.2
+            }
+        )
+
+        raw_result = response.message.content
+
+        evaluation = json.loads(raw_result)
+
+        score_fields = [
+            "technical_score",
+            "problem_solving_score",
+            "communication_score",
+            "answer_quality_score",
+            "overall_score"
+        ]
+
+        for field in score_fields:
+            score = float(evaluation[field])
+
+            if not 0 <= score <= 100:
+                raise ValueError(f"Invalid score: {field}")
+
+            evaluation[field] = round(score, 2)
+
+        return {
+            "success": True,
+            "model": "llama3.2:3b",
+            "job_role": request.job_role,
+            "evaluation": evaluation
+        }
+
+    
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        import traceback
+
+        print("OLLAMA EVALUATION ERROR:", repr(e))
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"Interview evaluation failed: {str(e)}"
+        )

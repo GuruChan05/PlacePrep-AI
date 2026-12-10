@@ -1,575 +1,819 @@
 
 import { useEffect, useRef, useState } from "react";
 import Vapi from "@vapi-ai/web";
-import { supabase } from "./lib/supabase.js";
+import {
+  Mic,
+  MicOff,
+  Play,
+  Square,
+  BrainCircuit,
+  Clock3,
+  MessageSquare,
+  Sparkles,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2
+} from "lucide-react";
+import { supabase } from "./lib/supabase";
 import "./VoiceInterview.css";
 
-const PUBLIC_KEY = import.meta.env.VITE_VAPI_PUBLIC_KEY;
-const ASSISTANT_ID = import.meta.env.VITE_VAPI_ASSISTANT_ID;
+const API =
+  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
-export default function VoiceInterview() {
-  const vapiRef = useRef(null);
-  const timerRef = useRef(null);
+const VAPI_PUBLIC_KEY = import.meta.env.VITE_VAPI_PUBLIC_KEY;
+const VAPI_ASSISTANT_ID = import.meta.env.VITE_VAPI_ASSISTANT_ID;
 
-  // References for reliable transcript saving
-  const transcriptRef = useRef([]);
-  const studentIdRef = useRef(null);
-  const interviewDetailsRef = useRef({});
-  const elapsedRef = useRef(0);
-  const savedRef = useRef(false);
-  const interviewStartedRef = useRef(false);
-
-  const [studentName, setStudentName] = useState("");
-  const [jobRole, setJobRole] = useState(
-    "Software Development Engineer"
-  );
+function VoiceInterview() {
+  const [jobRole, setJobRole] = useState("Software Engineer");
   const [language, setLanguage] = useState("Java");
   const [difficulty, setDifficulty] = useState("Medium");
 
-  const [connected, setConnected] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
   const [transcript, setTranscript] = useState([]);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState("");
+  const [evaluation, setEvaluation] = useState(null);
 
-  // Initialize Vapi
+  const [callActive, setCallActive] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
+  const [vapiReady, setVapiReady] = useState(false);
+
+  const [duration, setDuration] = useState(0);
+  const [message, setMessage] = useState("");
+  const [messageType, setMessageType] = useState("info");
+
+  const vapiRef = useRef(null);
+  const transcriptRef = useRef([]);
+  const interviewIdRef = useRef(null);
+  const startedAtRef = useRef(null);
+
+  // Keep transcript state and ref synchronized.
+  function addTranscript(role, text) {
+    if (!text || !text.trim()) return;
+
+    const entry = {
+      id: `${Date.now()}-${Math.random()}`,
+      role,
+      text: text.trim()
+    };
+
+    transcriptRef.current = [
+      ...transcriptRef.current,
+      entry
+    ];
+
+    setTranscript(transcriptRef.current);
+  }
+
+  // Save the latest transcript and duration to Supabase.
+  async function saveInterviewProgress(status = "ended") {
+    const interviewId = interviewIdRef.current;
+
+    if (!interviewId) return;
+
+    const durationSeconds = startedAtRef.current
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - startedAtRef.current) / 1000)
+        )
+      : 0;
+
+    const savedTranscript = transcriptRef.current.map((item) => ({
+      role: item.role,
+      text: item.text
+    }));
+
+    const { error } = await supabase
+      .from("interviews")
+      .update({
+        transcript: savedTranscript,
+        duration_seconds: durationSeconds,
+        status
+      })
+      .eq("id", interviewId);
+
+    if (error) {
+      setMessage(`Interview save error: ${error.message}`);
+      setMessageType("error");
+    }
+
+    setDuration(durationSeconds);
+  }
+
+  // Initialize Vapi and listen for interview events.
   useEffect(() => {
-    if (!PUBLIC_KEY || !ASSISTANT_ID) {
-      setError(
-        "Vapi credentials are missing. Check your frontend .env file."
+    if (!VAPI_PUBLIC_KEY || !VAPI_ASSISTANT_ID) {
+      setMessage(
+        "Vapi credentials are missing. Check your frontend environment variables."
       );
+      setMessageType("error");
       return;
     }
 
-    const vapi = new Vapi(PUBLIC_KEY);
+    const vapi = new Vapi(VAPI_PUBLIC_KEY);
     vapiRef.current = vapi;
+    setVapiReady(true);
 
-    const handleCallStart = () => {
-      setConnected(true);
+    vapi.on("call-start", () => {
+      setCallActive(true);
       setStarting(false);
-      setError("");
-      setElapsed(0);
+      setMessage("Your AI interview has started. Speak clearly.");
+      setMessageType("success");
+    });
 
-      transcriptRef.current = [];
-      elapsedRef.current = 0;
-      savedRef.current = false;
-      interviewStartedRef.current = true;
+    vapi.on("call-end", () => {
+      setCallActive(false);
+      setStarting(false);
 
-      setTranscript([]);
-      setSaveMessage("");
-    };
+      setMessage(
+        "Interview ended. Review your transcript and evaluate your performance."
+      );
+      setMessageType("success");
 
-    // Save the interview transcript in Supabase
-    const saveInterview = async () => {
+      void saveInterviewProgress("ended");
+    });
+
+    vapi.on("speech-start", () => {
+      // Vapi detected speech.
+    });
+
+    vapi.on("speech-end", () => {
+      // Speech segment ended.
+    });
+
+    vapi.on("message", (event) => {
       if (
-        !interviewStartedRef.current ||
-        savedRef.current
+        event?.type !== "transcript" ||
+        event?.transcriptType !== "final"
       ) {
         return;
       }
 
-      savedRef.current = true;
-      setSaving(true);
-      setSaveMessage("");
-      setError("");
+      const role =
+        event.role === "assistant" ? "assistant" : "user";
 
-      try {
-        const studentId = studentIdRef.current;
+      const text =
+        event.transcript || event.text || "";
 
-        if (!studentId) {
-          throw new Error(
-            "Student account not found. Please sign in again."
-          );
-        }
+      addTranscript(role, text);
+    });
 
-        const details = interviewDetailsRef.current;
+    vapi.on("error", (error) => {
+      console.error("Vapi error:", error);
 
-        if (transcriptRef.current.length === 0) {
-          throw new Error(
-            "No transcript was captured. Please try another interview."
-          );
-        }
-
-        const interviewRecord = {
-          student_id: studentId,
-          job_role: details.jobRole,
-          programming_language: details.language,
-          difficulty: details.difficulty,
-          duration_seconds: elapsedRef.current,
-          transcript: transcriptRef.current,
-          status: "completed",
-          completed_at: new Date().toISOString(),
-        };
-
-        const { error: saveError } = await supabase
-          .from("interviews")
-          .insert([interviewRecord]);
-
-        if (saveError) {
-          throw saveError;
-        }
-
-        setSaveMessage(
-          "Interview transcript saved successfully!"
-        );
-      } catch (err) {
-        console.error("Interview saving error:", err);
-
-        // Allow a later retry if saving failed
-        savedRef.current = false;
-
-        setError(
-          err?.message ||
-          "Unable to save interview. Please try again."
-        );
-      } finally {
-        interviewStartedRef.current = false;
-        setSaving(false);
-      }
-    };
-
-    const handleCallEnd = () => {
-      setConnected(false);
-      setSpeaking(false);
       setStarting(false);
-      setMuted(false);
+      setCallActive(false);
 
-      clearInterval(timerRef.current);
-
-      void saveInterview();
-    };
-
-    const handleSpeechStart = () => {
-      setSpeaking(true);
-    };
-
-    const handleSpeechEnd = () => {
-      setSpeaking(false);
-    };
-
-    // Capture final conversation messages
-    const handleMessage = (message) => {
-      if (
-        message?.type === "transcript" &&
-        message.transcriptType === "final" &&
-        (
-          message.role === "assistant" ||
-          message.role === "user"
-        ) &&
-        typeof message.transcript === "string"
-      ) {
-        const newMessage = {
-          id: `${Date.now()}-${Math.random()}`,
-          role: message.role,
-          text: message.transcript,
-        };
-
-        transcriptRef.current = [
-          ...transcriptRef.current,
-          newMessage,
-        ];
-
-        setTranscript(transcriptRef.current);
-      }
-    };
-
-    const handleError = (err) => {
-      console.error("Vapi error:", err);
-
-      setError(
-        err?.message ||
-        "Unable to connect to the voice interviewer. Please try again."
+      setMessage(
+        error?.message ||
+        "Something went wrong with the voice interview. Check your Vapi configuration."
       );
-
-      setStarting(false);
-    };
-
-    vapi.on("call-start", handleCallStart);
-    vapi.on("call-end", handleCallEnd);
-    vapi.on("speech-start", handleSpeechStart);
-    vapi.on("speech-end", handleSpeechEnd);
-    vapi.on("message", handleMessage);
-    vapi.on("error", handleError);
+      setMessageType("error");
+    });
 
     return () => {
-      clearInterval(timerRef.current);
-      vapi.removeAllListeners();
       void vapi.stop();
       vapiRef.current = null;
     };
   }, []);
 
-  // Interview duration timer
+  // Update the interview timer while the call is active.
   useEffect(() => {
-    if (connected) {
-      timerRef.current = setInterval(() => {
-        elapsedRef.current += 1;
-        setElapsed(elapsedRef.current);
-      }, 1000);
-    } else {
-      clearInterval(timerRef.current);
-    }
+    if (!callActive) return;
 
-    return () => clearInterval(timerRef.current);
-  }, [connected]);
+    const timer = setInterval(() => {
+      if (startedAtRef.current) {
+        setDuration(
+          Math.floor((Date.now() - startedAtRef.current) / 1000)
+        );
+      }
+    }, 1000);
 
-  // Format interview duration
-  const formatTime = (seconds) => {
+    return () => clearInterval(timer);
+  }, [callActive]);
+
+  function formatDuration(seconds) {
     const minutes = Math.floor(seconds / 60);
     const remainingSeconds = seconds % 60;
 
     return `${String(minutes).padStart(2, "0")}:${String(
       remainingSeconds
     ).padStart(2, "0")}`;
-  };
+  }
 
-  // Start interview
-  const startInterview = async () => {
-    if (!studentName.trim()) {
-      setError("Please enter your name before starting.");
+  async function startInterview() {
+    if (!VAPI_PUBLIC_KEY || !VAPI_ASSISTANT_ID) {
+      setMessage("Vapi public key or assistant ID is missing.");
+      setMessageType("error");
       return;
     }
 
     if (!vapiRef.current) {
-      setError(
-        "Vapi is not initialized. Check your credentials."
-      );
+      setMessage("Vapi is not initialized. Refresh the page and try again.");
+      setMessageType("error");
       return;
     }
 
-    setError("");
-    setSaveMessage("");
+    if (!jobRole.trim()) {
+      setMessage("Please enter a job role.");
+      setMessageType("error");
+      return;
+    }
+
     setStarting(true);
+    setMessage("");
+    setEvaluation(null);
     setTranscript([]);
+    transcriptRef.current = [];
+    setDuration(0);
 
     try {
-      // Identify the logged-in student
-      const { data, error: authError } =
-        await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: authError
+      } = await supabase.auth.getUser();
 
-      if (authError) {
-        throw authError;
+      if (authError) throw authError;
+      if (!user) {
+        throw new Error("Please log in again before starting an interview.");
       }
 
-      if (!data.user) {
+      // Create the interview record before starting Vapi.
+      const { data: savedInterview, error: insertError } =
+        await supabase
+          .from("interviews")
+          .insert({
+            student_id: user.id,
+            job_role: jobRole.trim(),
+            programming_language: language,
+            difficulty,
+            duration_seconds: 0,
+            transcript: [],
+            status: "in_progress"
+          })
+          .select("id")
+          .single();
+
+      if (insertError) throw insertError;
+
+      interviewIdRef.current = savedInterview.id;
+      startedAtRef.current = Date.now();
+
+      await vapiRef.current.start(VAPI_ASSISTANT_ID, {
+        variableValues: {
+          studentName: user.user_metadata?.full_name || "Student",
+          jobRole: jobRole.trim(),
+          programmingLanguage: language,
+          difficulty
+        }
+      });
+
+      setMessage("Connecting to your AI interviewer...");
+      setMessageType("info");
+    } catch (error) {
+      console.error("Start interview error:", error);
+
+      setStarting(false);
+      setCallActive(false);
+
+      if (interviewIdRef.current) {
+        await supabase
+          .from("interviews")
+          .update({ status: "failed" })
+          .eq("id", interviewIdRef.current);
+      }
+
+      setMessage(error.message || "Unable to start the interview.");
+      setMessageType("error");
+    }
+  }
+
+  async function endInterview() {
+    if (!vapiRef.current) return;
+
+    try {
+      setMessage("Ending your interview...");
+      setMessageType("info");
+
+      await vapiRef.current.stop();
+
+      setCallActive(false);
+      setStarting(false);
+
+      await saveInterviewProgress("ended");
+    } catch (error) {
+      console.error("End interview error:", error);
+
+      setMessage(error.message || "Unable to end the interview.");
+      setMessageType("error");
+    }
+  }
+
+  async function evaluateInterview() {
+    if (callActive) {
+      setMessage("Please end the interview before evaluating it.");
+      setMessageType("error");
+      return;
+    }
+
+    if (!interviewIdRef.current) {
+      setMessage("Complete an interview before requesting evaluation.");
+      setMessageType("error");
+      return;
+    }
+
+    if (transcriptRef.current.length < 2) {
+      setMessage(
+        "The interview transcript is too short. Please complete a few question-and-answer exchanges first."
+      );
+      setMessageType("error");
+      return;
+    }
+
+    setEvaluating(true);
+    setMessage("Ollama is evaluating your interview...");
+    setMessageType("info");
+
+    try {
+      await saveInterviewProgress("ended");
+
+      const evaluationTranscript = transcriptRef.current.map((item) => ({
+        role: item.role,
+        transcript: item.text
+      }));
+
+      const response = await fetch(
+        `${API}/api/interviews/evaluate`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            job_role: jobRole.trim(),
+            programming_language: language,
+            difficulty,
+            transcript: evaluationTranscript
+          })
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
         throw new Error(
-          "Please sign in again before starting an interview."
+          result.detail ||
+          result.message ||
+          "AI evaluation failed. Please check that the backend and Ollama are running."
         );
       }
 
-      studentIdRef.current = data.user.id;
+      const resultEvaluation = result.evaluation || result;
 
-      // Store interview preferences
-      interviewDetailsRef.current = {
-        jobRole,
-        language,
-        difficulty,
+      if (
+  !resultEvaluation ||
+  resultEvaluation.overall_score === undefined ||
+  resultEvaluation.overall_score === null
+) {
+        throw new Error("The AI returned an incomplete evaluation.");
+      }
+
+      const scoreFields = {
+        evaluation: resultEvaluation,
+        technical_score: Number(resultEvaluation.technical_score || 0),
+        problem_solving_score: Number(
+          resultEvaluation.problem_solving_score || 0
+        ),
+        communication_score: Number(
+          resultEvaluation.communication_score || 0
+        ),
+        overall_score: Number(resultEvaluation.overall_score || 0),
+        status: "completed",
+        completed_at: new Date().toISOString(),
+        duration_seconds: duration
       };
 
-      transcriptRef.current = [];
-      elapsedRef.current = 0;
-      savedRef.current = false;
+      const { error: updateError } = await supabase
+        .from("interviews")
+        .update(scoreFields)
+        .eq("id", interviewIdRef.current);
 
-      await vapiRef.current.start(ASSISTANT_ID, {
-        variableValues: {
-          studentName: studentName.trim(),
-          jobRole,
-          programmingLanguage: language,
-          difficulty,
-        },
-      });
-    } catch (err) {
-      console.error("Unable to start Vapi call:", err);
+      if (updateError) throw updateError;
 
-      setError(
-        err?.message ||
-        "Could not start the interview. Check microphone permission and Vapi settings."
+      setEvaluation(resultEvaluation);
+      setMessage("Interview evaluated and saved successfully.");
+      setMessageType("success");
+    } catch (error) {
+      console.error("Evaluation error:", error);
+
+      setMessage(
+        error.message || "Unable to evaluate this interview."
       );
-
-      setStarting(false);
+      setMessageType("error");
+    } finally {
+      setEvaluating(false);
     }
-  };
+  }
 
-  // End interview
-  const endInterview = async () => {
-    if (!vapiRef.current || !connected) return;
+  function startNewInterview() {
+    if (callActive || starting || evaluating) return;
 
-    try {
-      await vapiRef.current.stop();
-    } catch (err) {
-      console.error("Error ending interview:", err);
-      setError("There was a problem ending the interview.");
+    interviewIdRef.current = null;
+    startedAtRef.current = null;
+    transcriptRef.current = [];
+
+    setTranscript([]);
+    setEvaluation(null);
+    setDuration(0);
+    setMessage("");
+    setMessageType("info");
+  }
+
+  function renderFeedbackList(items) {
+    if (!Array.isArray(items) || items.length === 0) {
+      return <p className="mi-muted">No details provided.</p>;
     }
-  };
 
-  // Mute and unmute microphone
-  const toggleMute = () => {
-    if (!vapiRef.current || !connected) return;
-
-    const nextMuted = !muted;
-
-    vapiRef.current.setMuted(nextMuted);
-    setMuted(nextMuted);
-  };
+    return (
+      <ul className="mi-feedback-list">
+        {items.map((item, index) => (
+          <li key={index}>
+            {typeof item === "string"
+              ? item
+              : item?.topic || item?.text || JSON.stringify(item)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   return (
-    <div className="voice-interview-page">
-      <div className="voice-interview-heading">
+    <div className="mock-interview-page">
+      <div className="mi-page-header">
         <div>
-          <p className="voice-eyebrow">
-            AI POWERED PLACEMENT PREPARATION
-          </p>
-
+          <span className="mi-eyebrow">AI-POWERED PRACTICE</span>
           <h1>Mock Interview</h1>
-
-          <p className="voice-subtitle">
-            Practise real interview conversations with your AI interviewer.
+          <p>
+            Practice real interview conversations and receive detailed
+            feedback on your performance.
           </p>
         </div>
 
-        <div
-          className={`voice-status ${
-            connected ? "online" : ""
-          }`}
-        >
-          <span />
-          {connected
-            ? "Connected"
-            : starting
-            ? "Connecting"
-            : "Not connected"}
+        <div className="mi-header-status">
+          <span className={callActive ? "mi-status-dot active" : "mi-status-dot"} />
+          {callActive ? "Interview in progress" : "Ready to practice"}
         </div>
       </div>
 
-      <div className="voice-interview-grid">
-        {/* Interview setup */}
-        <section className="voice-setup-card">
-          <h2>Interview Setup</h2>
+      {message && (
+        <div className={`mi-message ${messageType}`}>
+          {messageType === "error" ? (
+            <AlertCircle size={18} />
+          ) : (
+            <CheckCircle2 size={18} />
+          )}
+          <span>{message}</span>
+        </div>
+      )}
 
-          <p>
-            Choose your interview preferences before starting.
-          </p>
-
-          <label>
-            Student Name
-
-            <input
-              value={studentName}
-              onChange={(e) =>
-                setStudentName(e.target.value)
-              }
-              placeholder="Enter your name"
-              disabled={connected || starting}
-            />
-          </label>
-
-          <label>
-            Job Role
-
-            <select
-              value={jobRole}
-              onChange={(e) =>
-                setJobRole(e.target.value)
-              }
-              disabled={connected || starting}
-            >
-              <option>Software Development Engineer</option>
-              <option>Java Developer</option>
-              <option>Python Developer</option>
-              <option>Frontend Developer</option>
-              <option>Backend Developer</option>
-              <option>Full Stack Developer</option>
-              <option>Data Analyst</option>
-              <option>Machine Learning Engineer</option>
-              <option>General IT Graduate</option>
-            </select>
-          </label>
-
-          <label>
-            Programming Language
-
-            <select
-              value={language}
-              onChange={(e) =>
-                setLanguage(e.target.value)
-              }
-              disabled={connected || starting}
-            >
-              <option>Java</option>
-              <option>Python</option>
-              <option>JavaScript</option>
-              <option>C++</option>
-              <option>C</option>
-            </select>
-          </label>
-
-          <label>
-            Interview Difficulty
-
-            <select
-              value={difficulty}
-              onChange={(e) =>
-                setDifficulty(e.target.value)
-              }
-              disabled={connected || starting}
-            >
-              <option>Easy</option>
-              <option>Medium</option>
-              <option>Hard</option>
-            </select>
-          </label>
-
-          <div className="voice-setup-note">
-            <strong>Interview format</strong>
-            <span>Approximately 8–10 questions</span>
-            <span>Technical, DSA and HR questions</span>
+      <div className="mi-main-grid">
+        {/* INTERVIEW SETUP */}
+        <section className="mi-panel mi-setup-panel">
+          <div className="mi-panel-heading">
+            <div className="mi-heading-icon">
+              <Sparkles size={20} />
+            </div>
+            <div>
+              <h2>Interview Setup</h2>
+              <p>Choose the interview you want to practice.</p>
+            </div>
           </div>
 
-          {!connected ? (
-            <button
-              className="voice-start-button"
-              onClick={startInterview}
-              disabled={starting || saving}
-            >
-              {starting
-                ? "Connecting..."
-                : saving
-                ? "Saving previous interview..."
-                : "Start Interview"}
-            </button>
-          ) : (
-            <div className="voice-controls">
-              <button
-                className="voice-mute-button"
-                onClick={toggleMute}
+          <div className="mi-form">
+            <label>
+              Job Role
+              <input
+                type="text"
+                value={jobRole}
+                onChange={(event) => setJobRole(event.target.value)}
+                placeholder="Example: Software Engineer"
+                disabled={callActive || starting}
+              />
+            </label>
+
+            <label>
+              Programming Language
+              <select
+                value={language}
+                onChange={(event) => setLanguage(event.target.value)}
+                disabled={callActive || starting}
               >
-                {muted
-                  ? "Unmute Microphone"
-                  : "Mute Microphone"}
-              </button>
+                <option>Java</option>
+                <option>Python</option>
+                <option>JavaScript</option>
+                <option>C</option>
+                <option>C++</option>
+                <option>SQL</option>
+                <option>Not specified</option>
+              </select>
+            </label>
 
-              <button
-                className="voice-end-button"
-                onClick={endInterview}
+            <label>
+              Interview Difficulty
+              <select
+                value={difficulty}
+                onChange={(event) => setDifficulty(event.target.value)}
+                disabled={callActive || starting}
               >
-                End Interview
-              </button>
-            </div>
-          )}
+                <option>Easy</option>
+                <option>Medium</option>
+                <option>Hard</option>
+              </select>
+            </label>
+          </div>
 
-          {error && (
-            <div className="voice-error" role="alert">
-              {error}
+          <div className="mi-info-box">
+            <BrainCircuit size={21} />
+            <div>
+              <strong>AI Interviewer</strong>
+              <p>
+                Your Vapi interviewer will ask questions based on your
+                selected role, language and difficulty.
+              </p>
             </div>
-          )}
+          </div>
 
-          {saving && (
-            <div className="voice-setup-note">
-              Saving your interview transcript...
-            </div>
-          )}
-
-          {saveMessage && (
-            <div className="voice-setup-note">
-              {saveMessage}
-            </div>
-          )}
+          <div className="mi-setup-footer">
+            <span>
+              <CheckCircle2 size={15} />
+              Vapi {vapiReady ? "initialized" : "configuration required"}
+            </span>
+            <span>
+              <BrainCircuit size={15} />
+              Ollama evaluation
+            </span>
+          </div>
         </section>
 
-        {/* Live interview */}
-        <section className="voice-live-card">
-          <div className="voice-live-header">
+        {/* LIVE INTERVIEW */}
+        <section className="mi-panel mi-live-panel">
+          <div className="mi-panel-heading">
+            <div className="mi-heading-icon live">
+              <Mic size={20} />
+            </div>
             <div>
               <h2>Live Interview</h2>
-              <p>Your conversation will appear here.</p>
-            </div>
-
-            <div className="voice-timer">
-              <span>Duration</span>
-              <strong>{formatTime(elapsed)}</strong>
+              <p>Your voice interview session.</p>
             </div>
           </div>
 
-          <div className="voice-animation-area">
-            <div
-              className={`voice-orb ${
-                connected ? "active" : ""
-              } ${speaking ? "speaking" : ""}`}
+          <div className={`mi-mic-visual ${callActive ? "speaking" : ""}`}>
+            <div className="mi-mic-ring ring-one" />
+            <div className="mi-mic-ring ring-two" />
+            <div className="mi-mic-circle">
+              {callActive ? <Mic size={38} /> : <MicOff size={38} />}
+            </div>
+          </div>
+
+          <div className="mi-live-status">
+            <strong>
+              {starting
+                ? "Connecting..."
+                : callActive
+                  ? "Interview in progress"
+                  : "Ready to begin"}
+            </strong>
+            <span>
+              {callActive
+                ? "Speak naturally with your AI interviewer."
+                : "Start your voice interview when you are ready."}
+            </span>
+          </div>
+
+          <div className="mi-timer">
+            <Clock3 size={17} />
+            <span>{formatDuration(duration)}</span>
+          </div>
+
+          <div className="mi-action-buttons">
+            <button
+              type="button"
+              className="mi-button mi-start-button"
+              onClick={startInterview}
+              disabled={!vapiReady || callActive || starting || evaluating}
             >
-              <div className="voice-orb-inner">
-                <span>
-                  {speaking
-                    ? "AI"
-                    : connected
-                    ? "LIVE"
-                    : "AI"}
-                </span>
-              </div>
-            </div>
+              <Play size={18} fill="currentColor" />
+              {starting ? "Connecting..." : "Start AI Interview"}
+            </button>
 
-            <h3>
-              {!connected
-                ? "Ready when you are"
-                : speaking
-                ? "AI Interviewer is speaking"
-                : muted
-                ? "Your microphone is muted"
-                : "Listening to your answer"}
-            </h3>
-
-            <p>
-              {!connected
-                ? "Start your interview to begin the conversation."
-                : "Speak naturally. Your AI interviewer is listening."}
-            </p>
+            <button
+              type="button"
+              className="mi-button mi-end-button"
+              onClick={endInterview}
+              disabled={!callActive}
+            >
+              <Square size={17} fill="currentColor" />
+              End Interview
+            </button>
           </div>
 
-          {/* Conversation transcript */}
-          <div className="voice-transcript">
-            <div className="voice-transcript-title">
-              <h3>Conversation Transcript</h3>
-
-              <span>
-                {transcript.length} messages
-              </span>
-            </div>
-
-            {transcript.length === 0 ? (
-              <div className="voice-empty-transcript">
-                Your interview conversation will appear here.
-              </div>
-            ) : (
-              transcript.map((item) => (
-                <div
-                  key={item.id}
-                  className={`voice-message ${
-                    item.role === "user"
-                      ? "student-message"
-                      : "ai-message"
-                  }`}
-                >
-                  <span>
-                    {item.role === "user"
-                      ? "You"
-                      : "AI Interviewer"}
-                  </span>
-
-                  <p>{item.text}</p>
-                </div>
-              ))
-            )}
-          </div>
+          <p className="mi-live-note">
+            Keep your microphone enabled and allow browser microphone access.
+          </p>
         </section>
       </div>
 
-      <p className="voice-disclaimer">
-        This is an AI-generated mock interview for educational
-        and placement preparation purposes.
-      </p>
+      {/* TRANSCRIPT */}
+      <section className="mi-panel mi-transcript-panel">
+        <div className="mi-panel-heading mi-transcript-heading">
+          <div className="mi-heading-icon">
+            <MessageSquare size={20} />
+          </div>
+          <div>
+            <h2>Interview Transcript</h2>
+            <p>Your conversation with the AI interviewer.</p>
+          </div>
+          <span className="mi-count">
+            {transcript.length} messages
+          </span>
+        </div>
+
+        {transcript.length === 0 ? (
+          <div className="mi-transcript-empty">
+            <MessageSquare size={30} />
+            <strong>No conversation yet</strong>
+            <p>Start your AI interview to see the conversation here.</p>
+          </div>
+        ) : (
+          <div className="mi-transcript-list">
+            {transcript.map((item) => (
+              <div
+                className={`mi-transcript-message ${
+                  item.role === "assistant" ? "assistant" : "candidate"
+                }`}
+                key={item.id}
+              >
+                <span className="mi-message-role">
+                  {item.role === "assistant" ? "AI Interviewer" : "You"}
+                </span>
+                <p>{item.text}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* EVALUATION ACTION */}
+      <section className="mi-evaluation-action">
+        <div>
+          <span className="mi-eyebrow">AI PERFORMANCE REVIEW</span>
+          <h2>Ready to evaluate your interview?</h2>
+          <p>
+            Ollama will review your answers and generate scores,
+            strengths, weaknesses and improvement suggestions.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="mi-button mi-evaluate-button"
+          onClick={evaluateInterview}
+          disabled={
+            evaluating ||
+            callActive ||
+            starting ||
+            !interviewIdRef.current ||
+            transcript.length < 2
+          }
+        >
+          <BrainCircuit size={19} />
+          {evaluating ? "Evaluating..." : "Evaluate Interview"}
+        </button>
+      </section>
+
+      {/* EVALUATION RESULTS */}
+      {evaluation && (
+        <section className="mi-panel mi-results-panel">
+          <div className="mi-panel-heading">
+            <div className="mi-heading-icon result">
+              <BrainCircuit size={20} />
+            </div>
+            <div>
+              <h2>AI Interview Evaluation</h2>
+              <p>Your performance report generated by Ollama.</p>
+            </div>
+          </div>
+
+          <div className="mi-score-grid">
+            <div className="mi-overall-score">
+              <span>Overall Score</span>
+              <strong>{evaluation.overall_score ?? 0}<small>/100</small></strong>
+              <em>{evaluation.performance_level || "Evaluated"}</em>
+            </div>
+
+            {[
+              ["Technical Knowledge", evaluation.technical_score],
+              ["Problem Solving", evaluation.problem_solving_score],
+              ["Communication", evaluation.communication_score],
+              ["Answer Quality", evaluation.answer_quality_score]
+            ].map(([label, score]) => (
+              <div className="mi-score-card" key={label}>
+                <span>{label}</span>
+                <strong>{score ?? 0}<small>/100</small></strong>
+                <div className="mi-score-track">
+                  <div
+                    style={{
+                      width: `${Math.min(100, Math.max(0, Number(score) || 0))}%`
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {evaluation.summary && (
+            <div className="mi-result-block">
+              <h3>Performance Summary</h3>
+              <p>{evaluation.summary}</p>
+            </div>
+          )}
+
+          <div className="mi-feedback-grid">
+            <div className="mi-result-block">
+              <h3>Strengths</h3>
+              {renderFeedbackList(evaluation.strengths)}
+            </div>
+
+            <div className="mi-result-block">
+              <h3>Areas to Improve</h3>
+              {renderFeedbackList(evaluation.weaknesses)}
+            </div>
+
+            <div className="mi-result-block">
+              <h3>Development Tips</h3>
+              {renderFeedbackList(evaluation.development_tips)}
+            </div>
+
+            <div className="mi-result-block">
+              <h3>Recommended Topics</h3>
+              {renderFeedbackList(evaluation.recommended_topics)}
+            </div>
+          </div>
+
+          {evaluation.practice_plan && (
+            <div className="mi-result-block">
+              <h3>Practice Plan</h3>
+              {Array.isArray(evaluation.practice_plan)
+                ? renderFeedbackList(evaluation.practice_plan)
+                : <p>{String(evaluation.practice_plan)}</p>}
+            </div>
+          )}
+
+          {Array.isArray(evaluation.per_question_feedback) &&
+            evaluation.per_question_feedback.length > 0 && (
+              <div className="mi-result-block mi-question-feedback">
+                <h3>Question-by-Question Feedback</h3>
+
+                {evaluation.per_question_feedback.map((item, index) => (
+                  <article key={index} className="mi-question-card">
+                    <div className="mi-question-title">
+                      <strong>Question {index + 1}</strong>
+                      <span>{item.score ?? 0}/100</span>
+                    </div>
+
+                    <p><b>Question:</b> {item.question || "Not provided"}</p>
+                    <p><b>Your answer:</b> {item.candidate_answer || "Not provided"}</p>
+                    <p><b>Feedback:</b> {item.feedback || "Not provided"}</p>
+
+                    {item.improved_answer && (
+                      <p>
+                        <b>Improved answer:</b> {item.improved_answer}
+                      </p>
+                    )}
+
+                    {item.key_concepts && (
+                      <p>
+                        <b>Key concepts:</b>{" "}
+                        {Array.isArray(item.key_concepts)
+                          ? item.key_concepts.join(", ")
+                          : item.key_concepts}
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+
+          <button
+            type="button"
+            className="mi-button mi-new-button"
+            onClick={startNewInterview}
+          >
+            <RefreshCw size={17} />
+            Start New Interview
+          </button>
+        </section>
+      )}
     </div>
   );
 }
+
+export default VoiceInterview;

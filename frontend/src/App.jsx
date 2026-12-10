@@ -1,6 +1,8 @@
+import InterviewAnalytics from "./InterviewAnalytics";
 import VoiceInterview from "./VoiceInterview";
 import { useEffect, useState } from "react";
 import { supabase } from "./lib/supabase";
+import PreparationTracker from "./PreparationTracker";
 import {
   registerUser,
   loginUser,
@@ -20,7 +22,9 @@ import {
   X,
   Users,
   UserRound,
-  ClipboardList
+  ClipboardList,
+  BarChart3,
+  Target
 } from "lucide-react";
 
 const API =
@@ -768,7 +772,9 @@ function App() {
     ["My Profile", UserRound],
     ["Resume Analyzer", FileText],
     ["Placement Predictor", Sparkles],
-    ["Mock Interview", Mic]
+    ["Mock Interview", Mic],
+    ["Interview Analytics", BarChart3],
+    ["Preparation Tracker", Target]
   ];
 
   const staffNav = [
@@ -1469,6 +1475,14 @@ function App() {
 {active === "Mock Interview" && !isStaff && (
   <VoiceInterview />
 )}
+
+        {/* INTERVIEW ANALYTICS */}
+        {active === "Interview Analytics" && !isStaff && (
+          <InterviewAnalytics />
+        )}
+        {active === "Preparation Tracker" && !isStaff && (
+          <PreparationTracker />
+        )}
       </main>
     </div>
   );

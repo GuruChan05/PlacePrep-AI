@@ -8,3 +8,4 @@ joblib==1.4.2
 numpy==2.2.1
 pypdf
 python-multipart
+openai>=1.68.0
