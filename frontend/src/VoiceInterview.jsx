@@ -1,7 +1,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Vapi from "@vapi-ai/web";
-import { supabase } from "./supabase.js";
+import { supabase } from "./lib/supabase.js";
 import "./VoiceInterview.css";
 
 const PUBLIC_KEY = import.meta.env.VITE_VAPI_PUBLIC_KEY;
