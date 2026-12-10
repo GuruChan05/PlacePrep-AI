@@ -1,4 +1,4 @@
-
+import VoiceInterview from "./VoiceInterview";
 import { useEffect, useState } from "react";
 import { supabase } from "./lib/supabase";
 import {
@@ -1462,32 +1462,13 @@ function App() {
           </section>
         )}
 
-        {/* ---------------------------------------- */}
-        {/* MOCK INTERVIEW */}
-        {/* ---------------------------------------- */}
+       {/* ---------------------------------------- */}
+{/* MOCK INTERVIEW */}
+{/* ---------------------------------------- */}
 
-        {active === "Mock Interview" && !isStaff && (
-          <section className="panel content-panel">
-            <div className="feature-icon">
-              <Mic />
-            </div>
-
-            <h3>AI voice mock interview</h3>
-
-            <p className="muted">
-              Your Vapi assistant can be connected here using your own
-              Vapi public key and assistant ID.
-            </p>
-
-            <div className="result">
-              <strong>Vapi setup pending</strong>
-              <p>
-                See <code>docs/VAPI_SETUP.md</code>.
-                This project does not include API credentials.
-              </p>
-            </div>
-          </section>
-        )}
+{active === "Mock Interview" && !isStaff && (
+  <VoiceInterview />
+)}
       </main>
     </div>
   );
