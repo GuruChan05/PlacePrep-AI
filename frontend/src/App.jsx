@@ -327,7 +327,7 @@ function App() {
       .insert({
         student_id: user.id,
         drive_id: driveId,
-        status: "Applied"
+        status: "applied"
       });
 
     if (error) {
