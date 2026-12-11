@@ -128,107 +128,157 @@ def calculate_text_similarity(resume_text, job_description):
         return 0.0
 
 
-def analyze_resume(resume_text, job_description):
-    """Compare resume skills and content against job requirements."""
+def extract_resume_section(text, section_names):
+    """
+    Extract text belonging to a resume section.
+    Stops when another recognized section heading appears.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
 
-    if not resume_text or not job_description:
-        raise ValueError("Resume text and job description are required.")
+    normalized_names = [
+        name.lower() for name in section_names
+    ]
 
-    resume_skills = extract_skills(resume_text)
-    job_skills = extract_skills(job_description)
+    other_headings = [
+        "education",
+        "skills",
+        "technical skills",
+        "projects",
+        "personal projects",
+        "academic projects",
+        "internship",
+        "internships",
+        "experience",
+        "work experience",
+        "professional experience",
+        "certifications",
+        "achievements",
+        "responsibilities",
+        "summary",
+        "profile",
+        "objective"
+    ]
 
-    matched_skills = sorted(
-        set(resume_skills).intersection(set(job_skills))
-    )
+    found_section = False
+    collected = []
 
-    missing_skills = sorted(
-        set(job_skills).difference(set(resume_skills))
-    )
+    for line in lines:
+        heading = re.sub(r"[:\-\s]+$", "", line.lower()).strip()
 
-    # Skill coverage is based on recognized job-description skills.
-    if job_skills:
-        skill_coverage = (
-            len(matched_skills) / len(job_skills)
-        ) * 100
-    else:
-        skill_coverage = 0.0
+        is_heading = (
+            len(heading) < 60
+            and heading in other_headings
+        )
 
-    text_similarity = calculate_text_similarity(
+        if not found_section:
+            if heading in normalized_names:
+                found_section = True
+            continue
+
+        if is_heading:
+            break
+
+        collected.append(line)
+
+    return "\n".join(collected)
+
+
+def extract_evidence(text, keywords):
+    """
+    Find resume lines containing relevant evidence keywords.
+    These are evidence snippets, not proof of experience.
+    """
+    results = []
+
+    for line in text.splitlines():
+        cleaned = line.strip()
+
+        if len(cleaned) < 15:
+            continue
+
+        normalized = cleaned.lower()
+
+        if any(keyword in normalized for keyword in keywords):
+            results.append(cleaned)
+
+    return results[:8]
+
+
+def analyze_projects(resume_text):
+    project_section = extract_resume_section(
         resume_text,
-        job_description
+        [
+            "projects",
+            "personal projects",
+            "academic projects",
+            "project experience"
+        ]
     )
 
-    # Do not award a misleading high score when no skills are recognized.
-    if job_skills:
-        overall_match = (
-            skill_coverage * 0.80
-            + text_similarity * 0.20
-        )
-    else:
-        overall_match = text_similarity
+    project_keywords = [
+        "developed",
+        "built",
+        "designed",
+        "implemented",
+        "created",
+        "web application",
+        "mobile application",
+        "machine learning",
+        "automation",
+        "system",
+        "platform",
+        "project"
+    ]
 
-    suggestions = []
-
-    if missing_skills:
-        suggestions.append(
-            "Review the missing job-related skills and develop "
-            "practical experience where appropriate."
-        )
-
-    if text_similarity < 40:
-        suggestions.append(
-            "Improve the relevance of your resume by describing "
-            "projects and experience related to the job description."
-        )
-
-    if not resume_skills:
-        suggestions.append(
-            "Add clearly written technical skills and relevant "
-            "project experience to your resume."
-        )
-
-    if not suggestions:
-        suggestions.append(
-            "Add relevant academic or personal projects and explain "
-            "the technologies you used."
-        )
-
-    if not job_skills:
-        recommendation = (
-            "Unable to assess technical skill coverage because "
-            "no recognized technical skills were detected in "
-            "the job description. Review the job description."
-        )
-    elif overall_match >= 75:
-        recommendation = (
-            "Strong keyword and skill alignment. Review the "
-            "missing skills and improve your project evidence."
-        )
-    elif overall_match >= 50:
-        recommendation = (
-            "Moderate alignment. Improve your resume with relevant "
-            "skills and project experience."
-        )
-    else:
-        recommendation = (
-            "Low alignment. Review the job requirements and "
-            "strengthen relevant technical skills and experience."
-        )
+    evidence = extract_evidence(
+        project_section,
+        project_keywords
+    )
 
     return {
-        "match_score": round(overall_match, 2),
-        "skill_coverage": round(skill_coverage, 2),
-        "text_similarity": round(text_similarity, 2),
-        "matched_skills": matched_skills,
-        "missing_skills": missing_skills,
-        "resume_detected_skills": resume_skills,
-        "job_detected_skills": job_skills,
-        "recommendation": recommendation,
-        "suggestions": suggestions,
-        "disclaimer": (
-            "This score is an estimate based on recognized skill "
-            "keywords and text similarity. It is not an ATS score, "
-            "a guarantee of shortlisting, or proof of actual "
-            "skill proficiency."
-        )
+        "section_found": bool(project_section.strip()),
+        "evidence_count": len(evidence),
+        "evidence": evidence
+    }
+
+
+def analyze_experience(resume_text):
+    experience_section = extract_resume_section(
+        resume_text,
+        [
+            "experience",
+            "work experience",
+            "professional experience",
+            "internship",
+            "internships"
+        ]
+    )
+
+    experience_keywords = [
+        "intern",
+        "internship",
+        "worked",
+        "developed",
+        "contributed",
+        "responsible",
+        "implemented",
+        "maintained",
+        "collaborated",
+        "company",
+        "organization"
+    ]
+
+    evidence = extract_evidence(
+        experience_section,
+        experience_keywords
+    )
+    project_analysis = analyze_projects(resume_text)
+    experience_analysis = analyze_experience(resume_text)
+    return {
+        "section_found": bool(experience_section.strip()),
+        "evidence_count": len(evidence),
+        "evidence": evidence,
+        "project_analysis": project_analysis,
+        "experience_analysis": experience_analysis,
+        "analysis_version": "2.0",
     }
