@@ -1,6 +1,10 @@
 import InterviewAnalytics from "./InterviewAnalytics";
 import VoiceInterview from "./VoiceInterview";
 import { useEffect, useState } from "react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 import { supabase } from "./lib/supabase";
 import PreparationTracker from "./PreparationTracker";
 import {
@@ -26,12 +30,50 @@ import {
   BarChart3,
   Target
 } from "lucide-react";
-import * as pdfjsLib from "pdfjs-dist";
-import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
-const API =
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+// Use the deployed backend by default. VITE_API_URL can override this
+// value in local or Vercel environment settings.
+const API = (
+  import.meta.env.VITE_API_URL ||
+  "https://placeprep-ai-rfps.onrender.com"
+).replace(/\/+$/, "");
+
+// Convert backend error details (strings, objects, or FastAPI validation
+// arrays) into readable text instead of displaying [object Object].
+function formatApiError(detail) {
+  if (detail == null) return "The server returned an unknown error.";
+
+  if (typeof detail === "string") return detail;
+
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const location = Array.isArray(item.loc)
+            ? item.loc.join(" → ")
+            : "";
+          const message = item.msg || item.message || JSON.stringify(item);
+          return location ? `${location}: ${message}` : message;
+        }
+        return String(item);
+      })
+      .join("; ");
+  }
+
+  if (typeof detail === "object") {
+    if (detail.message) return formatApiError(detail.message);
+    if (detail.detail) return formatApiError(detail.detail);
+    if (detail.error) return formatApiError(detail.error);
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      return "The server returned an unreadable error object.";
+    }
+  }
+
+  return String(detail);
+}
 
 const emptyForm = {
   name: "",
@@ -74,9 +116,9 @@ function App() {
   });
 
   const [resumeText, setResumeText] = useState("");
-  const [resumeFileName, setResumeFileName] = useState("");
-  const [pdfExtracting, setPdfExtracting] = useState(false);
   const [jobText, setJobText] = useState("");
+  const [selectedResumeFile, setSelectedResumeFile] = useState("");
+  const [resumeFileLoading, setResumeFileLoading] = useState(false);
   const [analysis, setAnalysis] = useState(null);
   const [prediction, setPrediction] = useState(null);
 
@@ -434,117 +476,131 @@ function App() {
     setNotice("Application status updated.");
   }
 
-
-async function handleResumePdfUpload(event) {
-  const file = event.target.files?.[0];
-
-  if (!file) return;
-
-  if (
-    file.type !== "application/pdf" &&
-    !file.name.toLowerCase().endsWith(".pdf")
-  ) {
-    setNotice("Please upload a PDF file only.");
-    event.target.value = "";
-    return;
-  }
-
-  if (file.size > 10 * 1024 * 1024) {
-    setNotice("PDF size must be 10 MB or less.");
-    event.target.value = "";
-    return;
-  }
-
-  setPdfExtracting(true);
-  setNotice("");
-  setAnalysis(null);
-
-  try {
-    const buffer = await file.arrayBuffer();
-
-    const pdf = await pdfjsLib.getDocument({
-      data: new Uint8Array(buffer)
-    }).promise;
-
-    const pageTexts = [];
-
-    for (
-      let pageNumber = 1;
-      pageNumber <= pdf.numPages;
-      pageNumber++
-    ) {
-      const page = await pdf.getPage(pageNumber);
-      const content = await page.getTextContent();
-
-      const pageText = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ");
-
-      pageTexts.push(pageText);
-    }
-
-    const extractedText = pageTexts.join("\n").trim();
-
-    if (!extractedText) {
-      throw new Error(
-        "No selectable text found. This PDF may be scanned. Please paste your resume text manually."
-      );
-    }
-
-    setResumeText(extractedText);
-    setResumeFileName(file.name);
-
-    setNotice(
-      "Resume extracted successfully. Review the text and click Analyze match."
-    );
-
-  } catch (error) {
-    setNotice(
-      error.message || "Unable to extract PDF text."
-    );
-    setResumeFileName("");
-  } finally {
-    setPdfExtracting(false);
-  }
-}
-
-
   // --------------------------------------------------
   // RESUME ANALYZER
   // --------------------------------------------------
 
+  async function handleResumePdfUpload(event) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    setNotice("");
+    setAnalysis(null);
+
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setNotice("Please upload a PDF file.");
+      event.target.value = "";
+      return;
+    }
+
+    const maxFileSize = 10 * 1024 * 1024;
+
+    if (file.size > maxFileSize) {
+      setNotice("The PDF is too large. Please upload a file smaller than 10 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setResumeFileLoading(true);
+    setSelectedResumeFile("");
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const pageTexts = [];
+
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+        const page = await pdf.getPage(pageNumber);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items
+          .map((item) => ("str" in item ? item.str : ""))
+          .filter(Boolean)
+          .join(" ");
+
+        pageTexts.push(pageText);
+      }
+
+      const extractedText = pageTexts.join("\\n").trim();
+
+      if (!extractedText) {
+        throw new Error(
+          "No readable text was found in this PDF. If it is a scanned image, please use a text-based PDF or paste the resume text manually."
+        );
+      }
+
+      setResumeText(extractedText);
+      setSelectedResumeFile(file.name);
+      setNotice("Resume PDF uploaded and text extracted successfully.");
+    } catch (error) {
+      setNotice(
+        error?.message || "Unable to read this PDF. Please try another PDF file."
+      );
+      setSelectedResumeFile("");
+    } finally {
+      setResumeFileLoading(false);
+      event.target.value = "";
+    }
+  }
+
   async function analyzeResume(event) {
     event.preventDefault();
+    setNotice("");
+
+    if (!resumeText.trim() || !jobText.trim()) {
+      setNotice("Please provide both resume content and the job description.");
+      return;
+    }
 
     setLoading(true);
     setAnalysis(null);
 
     try {
-      const response = await fetch(
-        `${API}/api/ml/resume-match`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            resume_text: resumeText,
-            job_description: jobText
-          })
-        }
-      );
+      const response = await fetch(`${API}/api/ml/resume-match`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          resume_text: resumeText.trim(),
+          job_description: jobText.trim()
+        })
+      });
 
-      const result = await response.json();
+      // Read text first so non-JSON server responses are handled safely.
+      const responseText = await response.text();
+      let result = {};
+
+      if (responseText) {
+        try {
+          result = JSON.parse(responseText);
+        } catch {
+          result = { detail: responseText };
+        }
+      }
+
+      console.log("Resume API status:", response.status);
+      console.log("Resume API response:", result);
 
       if (!response.ok) {
+        const detail = result.detail || result.message || result.error || result;
         throw new Error(
-          result.detail || "Resume analysis failed."
+          formatApiError(detail) ||
+          `Resume analysis failed (HTTP ${response.status}).`
         );
+      }
+
+      if (!result || typeof result !== "object") {
+        throw new Error("The backend returned an unexpected response.");
       }
 
       setAnalysis(result);
     } catch (error) {
-      setNotice(error.message);
+      console.error("Resume analysis error:", error);
+      setNotice(
+        formatApiError(error?.message || error) ||
+        "Unable to analyze the resume. Please try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -1541,79 +1597,55 @@ async function handleResumePdfUpload(event) {
               Compare your resume with a job description.
             </p>
 
-            
-<div className="panel" style={{ marginBottom: "18px" }}>
-  <label>
-    Upload Resume (PDF – Maximum 10 MB)
+            <form className="two-col" onSubmit={analyzeResume}>
+              <label>
+                Upload resume PDF
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={handleResumePdfUpload}
+                  disabled={resumeFileLoading || loading}
+                />
+                <small className="muted">
+                  PDF only, maximum file size 10 MB. Text-based PDFs are supported.
+                </small>
+                {resumeFileLoading && (
+                  <p className="muted">Reading PDF and extracting text...</p>
+                )}
+                {selectedResumeFile && (
+                  <p className="muted">
+                    Uploaded: {selectedResumeFile}
+                  </p>
+                )}
+                <span>Resume text (you can edit the extracted text)</span>
+                <textarea
+                  required
+                  rows="8"
+                  value={resumeText}
+                  onChange={(event) =>
+                    setResumeText(event.target.value)
+                  }
+                  placeholder="Upload a PDF above or paste your resume content here..."
+                />
+              </label>
 
-    <input
-      type="file"
-      accept="application/pdf,.pdf"
-      onChange={handleResumePdfUpload}
-      disabled={pdfExtracting || loading}
-    />
-  </label>
+              <label>
+                Job description
+                <textarea
+                  required
+                  rows="8"
+                  value={jobText}
+                  onChange={(event) =>
+                    setJobText(event.target.value)
+                  }
+                  placeholder="Paste the job description..."
+                />
+              </label>
 
-  {pdfExtracting && (
-    <p className="muted">
-      Extracting resume text...
-    </p>
-  )}
-
-  {resumeFileName && (
-    <p className="muted">
-      Uploaded: {resumeFileName}
-    </p>
-  )}
-
-  <p className="muted">
-    You can also paste your resume manually.
-  </p>
-</div>
-
-<form className="two-col" onSubmit={analyzeResume}>
-  <label>
-    Resume Text
-
-    <textarea
-      required
-      rows="8"
-      value={resumeText}
-      onChange={(event) => {
-        setResumeText(event.target.value);
-        setResumeFileName("");
-      }}
-      placeholder="Upload PDF or paste resume content..."
-    />
-  </label>
-
-  <label>
-    Job Description
-
-    <textarea
-      required
-      rows="8"
-      value={jobText}
-      onChange={(event) =>
-        setJobText(event.target.value)
-      }
-      placeholder="Paste the job description..."
-    />
-  </label>
-
-  <button
-    className="primary"
-    disabled={
-      loading ||
-      pdfExtracting ||
-      !resumeText.trim() ||
-      !jobText.trim()
-    }
-  >
-    {loading ? "Analyzing..." : "Analyze match"}
-  </button>
-</form>
-
+              <button className="primary" disabled={loading}>
+                {loading ? "Analyzing..." : "Analyze match"}
+              </button>
+            </form>
 
             {analysis && (
               <div className="result">
