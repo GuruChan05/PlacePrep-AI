@@ -7,6 +7,7 @@ import re
 import joblib
 import numpy as np
 
+from app.ml.resume_analyzer import analyze_resume
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel, Field
