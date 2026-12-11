@@ -362,7 +362,7 @@ function App() {
           package: driveForm.package,
           application_deadline:
             driveForm.application_deadline || null,
-          status: "Open",
+          status: "open",
           created_by: user.id
         });
 
