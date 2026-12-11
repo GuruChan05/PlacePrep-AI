@@ -66,7 +66,8 @@ function App() {
     description: "",
     eligibility: "",
     package: "",
-    application_deadline: ""
+    application_deadline: "",
+    application_form_url: ""
   });
 
   const [resumeText, setResumeText] = useState("");
@@ -362,6 +363,7 @@ function App() {
           package: driveForm.package,
           application_deadline:
             driveForm.application_deadline || null,
+          application_form_url: driveForm.application_form_url.trim(),
           status: "open",
           created_by: user.id
         });
@@ -374,7 +376,8 @@ function App() {
         description: "",
         eligibility: "",
         package: "",
-        application_deadline: ""
+        application_deadline: "",
+        application_form_url: ""
       });
 
       setNotice("Placement drive published successfully.");
@@ -1091,12 +1094,22 @@ function App() {
                     )}
                   </div>
 
-                  <button
-                    className="primary"
-                    onClick={() => apply(drive.id)}
-                  >
-                    Apply
-                  </button>
+                  {drive.status === "open" && drive.application_form_url ? (
+                    <a
+                      className="primary"
+                      href={drive.application_form_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Apply Now
+                    </a>
+                  ) : (
+                    <button className="secondary" type="button" disabled>
+                      {drive.status !== "open"
+                        ? "Drive Closed"
+                        : "Form Not Available"}
+                    </button>
+                  )}
                 </div>
               ))
             )}
@@ -1192,6 +1205,26 @@ function App() {
                 </label>
 
                 <label>
+  Google Form Application Link
+  <input
+    required
+    type="url"
+    value={driveForm.application_form_url}
+    onChange={(event) =>
+      setDriveForm({
+        ...driveForm,
+        application_form_url: event.target.value
+      })
+    }
+    placeholder="https://docs.google.com/forms/d/e/..."
+  />
+  <small>
+    Paste the company's Google Form link. Its responses
+    should be connected to a Google Sheet.
+  </small>
+</label>
+
+                <label>
                   Application deadline
                   <input
                     type="date"
@@ -1224,6 +1257,22 @@ function App() {
                   <span className="tag">{drive.status}</span>
                   <h3>{drive.company_name}</h3>
                   <p>{drive.job_role}</p>
+                  <small>
+                    {drive.application_form_url
+                      ? "Google Form linked"
+                      : "No application form linked"}
+                  </small>
+                  {drive.application_form_url && (
+                    <p>
+                      <a
+                        href={drive.application_form_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Open application form
+                      </a>
+                    </p>
+                  )}
                 </div>
               </div>
             ))}
@@ -1273,7 +1322,7 @@ function App() {
                         <td>{application.status}</td>
                         <td>
                           <select
-                            value={application.status || "Applied"}
+                            value={application.status || "applied"}
                             onChange={(event) =>
                               updateApplicationStatus(
                                 application.id,
@@ -1281,10 +1330,10 @@ function App() {
                               )
                             }
                           >
-                            <option value="Applied">Applied</option>
-                            <option value="Shortlisted">Shortlisted</option>
-                            <option value="Selected">Selected</option>
-                            <option value="Rejected">Rejected</option>
+                            <option value="applied">Applied</option>
+                            <option value="shortlisted">Shortlisted</option>
+                            <option value="selected">Selected</option>
+                            <option value="rejected">Rejected</option>
                           </select>
                         </td>
                       </tr>
