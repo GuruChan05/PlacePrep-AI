@@ -26,7 +26,10 @@ import {
   BarChart3,
   Target
 } from "lucide-react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 const API =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
@@ -71,6 +74,8 @@ function App() {
   });
 
   const [resumeText, setResumeText] = useState("");
+  const [resumeFileName, setResumeFileName] = useState("");
+  const [pdfExtracting, setPdfExtracting] = useState(false);
   const [jobText, setJobText] = useState("");
   const [analysis, setAnalysis] = useState(null);
   const [prediction, setPrediction] = useState(null);
@@ -428,6 +433,81 @@ function App() {
 
     setNotice("Application status updated.");
   }
+
+
+async function handleResumePdfUpload(event) {
+  const file = event.target.files?.[0];
+
+  if (!file) return;
+
+  if (
+    file.type !== "application/pdf" &&
+    !file.name.toLowerCase().endsWith(".pdf")
+  ) {
+    setNotice("Please upload a PDF file only.");
+    event.target.value = "";
+    return;
+  }
+
+  if (file.size > 10 * 1024 * 1024) {
+    setNotice("PDF size must be 10 MB or less.");
+    event.target.value = "";
+    return;
+  }
+
+  setPdfExtracting(true);
+  setNotice("");
+  setAnalysis(null);
+
+  try {
+    const buffer = await file.arrayBuffer();
+
+    const pdf = await pdfjsLib.getDocument({
+      data: new Uint8Array(buffer)
+    }).promise;
+
+    const pageTexts = [];
+
+    for (
+      let pageNumber = 1;
+      pageNumber <= pdf.numPages;
+      pageNumber++
+    ) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+
+      const pageText = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ");
+
+      pageTexts.push(pageText);
+    }
+
+    const extractedText = pageTexts.join("\n").trim();
+
+    if (!extractedText) {
+      throw new Error(
+        "No selectable text found. This PDF may be scanned. Please paste your resume text manually."
+      );
+    }
+
+    setResumeText(extractedText);
+    setResumeFileName(file.name);
+
+    setNotice(
+      "Resume extracted successfully. Review the text and click Analyze match."
+    );
+
+  } catch (error) {
+    setNotice(
+      error.message || "Unable to extract PDF text."
+    );
+    setResumeFileName("");
+  } finally {
+    setPdfExtracting(false);
+  }
+}
+
 
   // --------------------------------------------------
   // RESUME ANALYZER
@@ -1461,37 +1541,79 @@ function App() {
               Compare your resume with a job description.
             </p>
 
-            <form className="two-col" onSubmit={analyzeResume}>
-              <label>
-                Resume text
-                <textarea
-                  required
-                  rows="8"
-                  value={resumeText}
-                  onChange={(event) =>
-                    setResumeText(event.target.value)
-                  }
-                  placeholder="Paste your resume content..."
-                />
-              </label>
+            
+<div className="panel" style={{ marginBottom: "18px" }}>
+  <label>
+    Upload Resume (PDF – Maximum 10 MB)
 
-              <label>
-                Job description
-                <textarea
-                  required
-                  rows="8"
-                  value={jobText}
-                  onChange={(event) =>
-                    setJobText(event.target.value)
-                  }
-                  placeholder="Paste the job description..."
-                />
-              </label>
+    <input
+      type="file"
+      accept="application/pdf,.pdf"
+      onChange={handleResumePdfUpload}
+      disabled={pdfExtracting || loading}
+    />
+  </label>
 
-              <button className="primary" disabled={loading}>
-                {loading ? "Analyzing..." : "Analyze match"}
-              </button>
-            </form>
+  {pdfExtracting && (
+    <p className="muted">
+      Extracting resume text...
+    </p>
+  )}
+
+  {resumeFileName && (
+    <p className="muted">
+      Uploaded: {resumeFileName}
+    </p>
+  )}
+
+  <p className="muted">
+    You can also paste your resume manually.
+  </p>
+</div>
+
+<form className="two-col" onSubmit={analyzeResume}>
+  <label>
+    Resume Text
+
+    <textarea
+      required
+      rows="8"
+      value={resumeText}
+      onChange={(event) => {
+        setResumeText(event.target.value);
+        setResumeFileName("");
+      }}
+      placeholder="Upload PDF or paste resume content..."
+    />
+  </label>
+
+  <label>
+    Job Description
+
+    <textarea
+      required
+      rows="8"
+      value={jobText}
+      onChange={(event) =>
+        setJobText(event.target.value)
+      }
+      placeholder="Paste the job description..."
+    />
+  </label>
+
+  <button
+    className="primary"
+    disabled={
+      loading ||
+      pdfExtracting ||
+      !resumeText.trim() ||
+      !jobText.trim()
+    }
+  >
+    {loading ? "Analyzing..." : "Analyze match"}
+  </button>
+</form>
+
 
             {analysis && (
               <div className="result">
