@@ -261,7 +261,7 @@ function App() {
   async function loadStaffData() {
     if (!isStaff) return;
 
-    const [applicationResult, studentResult] =
+    const [applicationResult, studentResult, driveResult] =
       await Promise.all([
         supabase
           .from("applications")
@@ -270,9 +270,14 @@ function App() {
 
         supabase
           .from("profiles")
-          .select("*")
+          .select("id, full_name, email, role")
           .eq("role", "student")
-          .order("full_name")
+          .order("full_name"),
+
+        supabase
+          .from("drives")
+          .select("*")
+          .order("created_at", { ascending: false })
       ]);
 
     if (applicationResult.error) {
@@ -285,6 +290,12 @@ function App() {
       setNotice(studentResult.error.message);
     } else {
       setStudents(studentResult.data || []);
+    }
+
+    if (driveResult.error) {
+      setNotice(driveResult.error.message);
+    } else {
+      setDrives(driveResult.data || []);
     }
   }
 
@@ -1289,7 +1300,8 @@ function App() {
               <div>
                 <h3>Student applications</h3>
                 <p className="muted">
-                  Review applications and update their status.
+                  View student and company details, check the current application
+                  status, and update each student's progress.
                 </p>
               </div>
 
@@ -1300,44 +1312,83 @@ function App() {
 
             {applications.length === 0 ? (
               <p className="empty">
-                No applications have been submitted yet.
+                No applications have been submitted through PlacePrep AI yet.
               </p>
             ) : (
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Student ID</th>
-                      <th>Drive ID</th>
-                      <th>Status</th>
-                      <th>Update status</th>
+                      <th>Student</th>
+                      <th>Company / Role</th>
+                      <th>Applied On</th>
+                      <th>Current Status</th>
+                      <th>Update Status</th>
                     </tr>
                   </thead>
 
                   <tbody>
-                    {applications.map((application) => (
-                      <tr key={application.id}>
-                        <td>{application.student_id}</td>
-                        <td>{application.drive_id}</td>
-                        <td>{application.status}</td>
-                        <td>
-                          <select
-                            value={application.status || "applied"}
-                            onChange={(event) =>
-                              updateApplicationStatus(
-                                application.id,
-                                event.target.value
-                              )
-                            }
-                          >
-                            <option value="applied">Applied</option>
-                            <option value="shortlisted">Shortlisted</option>
-                            <option value="selected">Selected</option>
-                            <option value="rejected">Rejected</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
+                    {applications.map((application) => {
+                      const student = students.find(
+                        (item) => item.id === application.student_id
+                      );
+                      const drive = drives.find(
+                        (item) => item.id === application.drive_id
+                      );
+                      const appliedDate =
+                        application.applied_at || application.created_at;
+
+                      return (
+                        <tr key={application.id}>
+                          <td>
+                            <strong>
+                              {student?.full_name || "Student profile unavailable"}
+                            </strong>
+                            {student?.email && (
+                              <div className="muted">{student.email}</div>
+                            )}
+                          </td>
+                          <td>
+                            <strong>
+                              {drive?.company_name || "Drive unavailable"}
+                            </strong>
+                            {drive?.job_role && (
+                              <div className="muted">{drive.job_role}</div>
+                            )}
+                          </td>
+                          <td>
+                            {appliedDate
+                              ? new Date(appliedDate).toLocaleDateString()
+                              : "—"}
+                          </td>
+                          <td>
+                            <span className="tag">
+                              {(application.status || "applied")
+                                .charAt(0)
+                                .toUpperCase() +
+                                (application.status || "applied").slice(1)}
+                            </span>
+                          </td>
+                          <td>
+                            <select
+                              value={application.status || "applied"}
+                              onChange={(event) =>
+                                updateApplicationStatus(
+                                  application.id,
+                                  event.target.value
+                                )
+                              }
+                              aria-label={`Update status for ${student?.full_name || "student application"}`}
+                            >
+                              <option value="applied">Applied</option>
+                              <option value="shortlisted">Shortlisted</option>
+                              <option value="selected">Selected</option>
+                              <option value="rejected">Rejected</option>
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
