@@ -29,8 +29,10 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://place-prep-ai-alpha.vercel.app"
+        "https://place-prep-ai-alpha.vercel.app",
+        "https://place-prep-ai-git-main-ajahguru11-7198-projects.vercel.app",
     ],
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
