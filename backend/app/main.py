@@ -7,8 +7,8 @@ import re
 import joblib
 import numpy as np
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
