@@ -108,6 +108,10 @@ def health():
 # RESUME MATCHING
 # --------------------------------------------------
 
+
+from app.ml.resume_analyzer import analyze_resume
+
+
 @app.post("/api/ml/resume-match")
 def resume_match(request: ResumeMatchRequest):
 
@@ -121,62 +125,27 @@ def resume_match(request: ResumeMatchRequest):
         )
 
     try:
-        vectorizer = TfidfVectorizer(
-            stop_words="english",
-            ngram_range=(1, 2)
-        )
-
-        vectors = vectorizer.fit_transform([
+        result = analyze_resume(
             resume,
             job_description
-        ])
-
-        similarity = cosine_similarity(
-            vectors[0:1],
-            vectors[1:2]
-        )[0][0]
-
-        match_score = round(float(similarity) * 100, 2)
-
-        resume_words = set(
-            re.findall(r"[a-zA-Z][a-zA-Z0-9+#.]*", resume.lower())
         )
 
-        job_words = set(
-            re.findall(
-                r"[a-zA-Z][a-zA-Z0-9+#.]*",
-                job_description.lower()
-            )
-        )
+        return result
 
-        # Ignore very short words
-        job_words = {
-            word for word in job_words
-            if len(word) > 2
-        }
-
-        matched_skills = sorted(resume_words.intersection(job_words))
-        missing_skills = sorted(job_words - resume_words)
-
-        if match_score >= 70:
-            recommendation = "Your resume has a good text similarity with this job description."
-        elif match_score >= 40:
-            recommendation = "Improve your resume by adding relevant skills and project details."
-        else:
-            recommendation = "Your resume needs more relevant content for this job description."
-
-        return {
-            "match_score": match_score,
-            "matched_skills": matched_skills[:30],
-            "missing_skills": missing_skills[:30],
-            "recommendation": recommendation
-        }
-
-    except ValueError:
+    except ValueError as error:
         raise HTTPException(
             status_code=400,
-            detail="Unable to analyze the provided text."
+            detail=str(error)
         )
+
+    except Exception as error:
+        print("Resume analysis error:", str(error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="An error occurred while analyzing the resume."
+        )
+
 
 
 # --------------------------------------------------

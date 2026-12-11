@@ -1648,18 +1648,117 @@ function App() {
             </form>
 
             {analysis && (
-              <div className="result">
-                <h3>
-                  Similarity score: {analysis.match_score}%
-                </h3>
-                <p>
-                  Matched skills:{" "}
-                  {(analysis.matched_skills || []).join(", ") || "None detected"}
+              <div className="result resume-analysis-report">
+                <div className="resume-report-heading">
+                  <div>
+                    <p className="eyebrow">PLACEPREP AI · RESUME INTELLIGENCE</p>
+                    <h2>Resume Analysis Report</h2>
+                    <p className="muted">
+                      A comparison of the skills and text in your resume against the job description.
+                    </p>
+                  </div>
+                  <div className="resume-overall-score">
+                    <span>Overall match</span>
+                    <strong>{Number(analysis.match_score ?? 0).toFixed(1)}%</strong>
+                  </div>
+                </div>
+
+                <div className="analysis-score-grid">
+                  <div className="analysis-score-card">
+                    <span>Technical skill coverage</span>
+                    <strong>{Number(analysis.skill_match_percentage ?? 0).toFixed(1)}%</strong>
+                  </div>
+                  <div className="analysis-score-card">
+                    <span>Text similarity</span>
+                    <strong>{Number(analysis.text_similarity ?? 0).toFixed(1)}%</strong>
+                  </div>
+                  <div className="analysis-score-card">
+                    <span>Matched skills</span>
+                    <strong>{(analysis.matched_skills || []).length}</strong>
+                  </div>
+                </div>
+
+                <div className="analysis-section">
+                  <h3>Matched technical skills</h3>
+                  {(analysis.matched_skills || []).length > 0 ? (
+                    <div className="skill-list">
+                      {analysis.matched_skills.map((skill) => (
+                        <span className="skill-tag matched" key={skill}>✓ {skill}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted">No recognized technical skills were found in both texts.</p>
+                  )}
+                </div>
+
+                <div className="analysis-section">
+                  <h3>Skills mentioned in the job but not detected in your resume</h3>
+                  {(analysis.missing_skills || []).length > 0 ? (
+                    <div className="skill-list">
+                      {analysis.missing_skills.map((skill) => (
+                        <span className="skill-tag missing" key={skill}>＋ {skill}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted">No missing skills from the analyzer's recognized skill list.</p>
+                  )}
+                  <p className="tiny">
+                    These are suggestions to review, not proof that you lack these skills.
+                  </p>
+                </div>
+
+                <div className="analysis-two-column">
+                  <div className="analysis-section">
+                    <h3>Skills detected in your resume</h3>
+                    {(analysis.resume_detected_skills || []).length > 0 ? (
+                      <div className="skill-list">
+                        {analysis.resume_detected_skills.map((skill) => (
+                          <span className="skill-tag" key={skill}>{skill}</span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="muted">No recognized skills detected.</p>
+                    )}
+                  </div>
+
+                  <div className="analysis-section">
+                    <h3>Skills detected in the job description</h3>
+                    {(analysis.job_detected_skills || []).length > 0 ? (
+                      <div className="skill-list">
+                        {analysis.job_detected_skills.map((skill) => (
+                          <span className="skill-tag" key={skill}>{skill}</span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="muted">No recognized skills detected.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="analysis-section analysis-recommendation">
+                  <h3>Overall recommendation</h3>
+                  <p>{analysis.recommendation || "Review the matched and missing skills before applying."}</p>
+                </div>
+
+                <div className="analysis-section">
+                  <h3>Improvement suggestions</h3>
+                  {(analysis.improvement_suggestions || []).length > 0 ? (
+                    <ul className="analysis-suggestions">
+                      {analysis.improvement_suggestions.map((suggestion, index) => (
+                        <li key={`${index}-${suggestion}`}>{suggestion}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted">No additional suggestions were returned.</p>
+                  )}
+                </div>
+
+                <p className="analysis-disclaimer">
+                  This score is an estimate based on recognized skill keywords and text similarity. It is not an ATS score, a guarantee of shortlisting, or proof of actual skill proficiency. Review the job requirements and ensure your resume accurately represents your experience.
                 </p>
-                <p>
-                  Missing skills:{" "}
-                  {(analysis.missing_skills || []).join(", ") || "None detected"}
-                </p>
+                {analysis.analysis_method && (
+                  <p className="tiny">Analysis method: {analysis.analysis_method}</p>
+                )}
               </div>
             )}
           </section>
