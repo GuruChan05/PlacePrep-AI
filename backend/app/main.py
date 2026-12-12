@@ -116,39 +116,22 @@ from app.ml.resume_analyzer import analyze_resume
 
 
 @app.post("/api/ml/resume-match")
-def resume_match(request: ResumeMatchRequest):
-
-    resume = request.resume_text.strip()
-    job_description = request.job_description.strip()
-
-    if not resume or not job_description:
-        raise HTTPException(
-            status_code=400,
-            detail="Resume and job description are required."
-        )
-
+def resume_match(payload: ResumeMatchRequest):
     try:
-        result = analyze_resume(
-            resume,
-            job_description
+        return analyze_resume(
+            payload.resume_text,
+            payload.job_description
         )
-
-        return result
-
     except ValueError as error:
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
-
-    except Exception as error:
-        print("Resume analysis error:", str(error))
-
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail="An error occurred while analyzing the resume."
+            detail="Resume analysis failed."
         )
-
 
 
 # --------------------------------------------------

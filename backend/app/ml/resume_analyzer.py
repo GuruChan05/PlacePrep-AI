@@ -1,10 +1,16 @@
-
 import re
+
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+from app.ml.education_analyzer import (
+    analyze_education,
+    analyze_certifications
+)
 
+# =====================================================
+# 1. TECHNICAL SKILL DATABASE
+# =====================================================
 
-# Canonical skill names and their accepted variations.
 SKILL_ALIASES = {
     "Python": ["python"],
     "Java": ["java"],
@@ -65,12 +71,19 @@ SKILL_ALIASES = {
     "Figma": ["figma"],
     "Postman": ["postman"],
     "Jenkins": ["jenkins"],
-    "CI/CD": ["ci/cd", "continuous integration", "continuous deployment"],
+    "CI/CD": [
+        "ci/cd",
+        "continuous integration",
+        "continuous deployment"
+    ],
 }
 
 
+# =====================================================
+# 2. TEXT NORMALIZATION AND SKILL EXTRACTION
+# =====================================================
+
 def normalize_text(text):
-    """Normalize text while preserving useful technical symbols."""
     text = str(text or "").lower()
     text = text.replace("–", "-").replace("—", "-")
     text = re.sub(r"\s+", " ", text)
@@ -78,18 +91,18 @@ def normalize_text(text):
 
 
 def contains_alias(text, alias):
-    """Match a complete skill phrase, not part of another word."""
     escaped = re.escape(alias.lower())
+
     pattern = (
         r"(?<![a-z0-9])"
         + escaped
         + r"(?![a-z0-9])"
     )
+
     return re.search(pattern, text) is not None
 
 
 def extract_skills(text):
-    """Extract recognized technical skills from text."""
     normalized = normalize_text(text)
     detected = []
 
@@ -102,8 +115,11 @@ def extract_skills(text):
     return sorted(set(detected))
 
 
+# =====================================================
+# 3. TEXT SIMILARITY
+# =====================================================
+
 def calculate_text_similarity(resume_text, job_description):
-    """Calculate TF-IDF text similarity."""
     try:
         documents = [
             normalize_text(resume_text),
@@ -128,12 +144,17 @@ def calculate_text_similarity(resume_text, job_description):
         return 0.0
 
 
+# =====================================================
+# 4. RESUME SECTION EXTRACTION
+# =====================================================
+
 def extract_resume_section(text, section_names):
-    """
-    Extract text belonging to a resume section.
-    Stops when another recognized section heading appears.
-    """
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+    lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip()
+    ]
 
     normalized_names = [
         name.lower() for name in section_names
@@ -146,6 +167,7 @@ def extract_resume_section(text, section_names):
         "projects",
         "personal projects",
         "academic projects",
+        "project experience",
         "internship",
         "internships",
         "experience",
@@ -163,7 +185,12 @@ def extract_resume_section(text, section_names):
     collected = []
 
     for line in lines:
-        heading = re.sub(r"[:\-\s]+$", "", line.lower()).strip()
+
+        heading = re.sub(
+            r"[:\-\s]+$",
+            "",
+            line.lower()
+        ).strip()
 
         is_heading = (
             len(heading) < 60
@@ -171,8 +198,10 @@ def extract_resume_section(text, section_names):
         )
 
         if not found_section:
+
             if heading in normalized_names:
                 found_section = True
+
             continue
 
         if is_heading:
@@ -183,14 +212,16 @@ def extract_resume_section(text, section_names):
     return "\n".join(collected)
 
 
+# =====================================================
+# 5. EVIDENCE EXTRACTION
+# =====================================================
+
 def extract_evidence(text, keywords):
-    """
-    Find resume lines containing relevant evidence keywords.
-    These are evidence snippets, not proof of experience.
-    """
+
     results = []
 
     for line in text.splitlines():
+
         cleaned = line.strip()
 
         if len(cleaned) < 15:
@@ -198,13 +229,21 @@ def extract_evidence(text, keywords):
 
         normalized = cleaned.lower()
 
-        if any(keyword in normalized for keyword in keywords):
+        if any(
+            keyword in normalized
+            for keyword in keywords
+        ):
             results.append(cleaned)
 
     return results[:8]
 
 
+# =====================================================
+# 6. PROJECT ANALYSIS
+# =====================================================
+
 def analyze_projects(resume_text):
+
     project_section = extract_resume_section(
         resume_text,
         [
@@ -242,7 +281,12 @@ def analyze_projects(resume_text):
     }
 
 
+# =====================================================
+# 7. EXPERIENCE ANALYSIS
+# =====================================================
+
 def analyze_experience(resume_text):
+
     experience_section = extract_resume_section(
         resume_text,
         [
@@ -272,13 +316,194 @@ def analyze_experience(resume_text):
         experience_section,
         experience_keywords
     )
-    project_analysis = analyze_projects(resume_text)
-    experience_analysis = analyze_experience(resume_text)
+
     return {
         "section_found": bool(experience_section.strip()),
         "evidence_count": len(evidence),
-        "evidence": evidence,
+        "evidence": evidence
+    }
+
+
+# =====================================================
+# 8. MAIN RESUME ANALYSIS
+# =====================================================
+
+def analyze_resume(resume_text, job_description):
+
+    if not resume_text or not job_description:
+        raise ValueError(
+            "Resume text and job description are required."
+        )
+
+    # Extract technical skills
+    resume_skills = extract_skills(resume_text)
+
+    job_skills = extract_skills(job_description)
+
+    # Compare skills
+    matched_skills = sorted(
+        set(resume_skills).intersection(
+            set(job_skills)
+        )
+    )
+
+    missing_skills = sorted(
+        set(job_skills).difference(
+            set(resume_skills)
+        )
+    )
+
+    # Calculate skill coverage
+    if job_skills:
+
+        skill_coverage = (
+            len(matched_skills) / len(job_skills)
+        ) * 100
+
+    else:
+        skill_coverage = 0.0
+
+    # Calculate text similarity
+    text_similarity = calculate_text_similarity(
+        resume_text,
+        job_description
+    )
+
+    # Existing 80:20 scoring formula
+    if job_skills:
+
+        overall_match = (
+            skill_coverage * 0.80
+            + text_similarity * 0.20
+        )
+
+    else:
+        overall_match = text_similarity
+
+    # Analyze projects and experience
+    project_analysis = analyze_projects(resume_text)
+
+    experience_analysis = analyze_experience(resume_text)
+
+    education_analysis = analyze_education(
+    resume_text,
+    job_description
+)
+
+    certification_analysis = analyze_certifications(
+    resume_text,
+    job_description
+)
+
+    # Generate suggestions
+    suggestions = []
+
+    if missing_skills:
+
+        suggestions.append(
+            "Review the missing job-related skills "
+            "and develop practical experience where appropriate."
+        )
+
+    if text_similarity < 40:
+
+        suggestions.append(
+            "Improve the relevance of your resume by describing "
+            "projects and experience related to the job description."
+        )
+
+    if not resume_skills:
+
+        suggestions.append(
+            "Add clearly written technical skills and relevant "
+            "project experience to your resume."
+        )
+
+    if not project_analysis["section_found"]:
+
+        suggestions.append(
+            "Add a Projects section describing your academic "
+            "or personal projects."
+        )
+
+    if not experience_analysis["section_found"]:
+
+        suggestions.append(
+            "Add internship or work experience details if applicable."
+        )
+
+    if not suggestions:
+
+        suggestions.append(
+            "Add relevant academic or personal projects and explain "
+            "the technologies you used."
+        )
+
+    # Generate recommendation
+    if not job_skills:
+
+        recommendation = (
+            "Unable to assess technical skill coverage because "
+            "no recognized technical skills were detected "
+            "in the job description."
+        )
+
+    elif overall_match >= 75:
+
+        recommendation = (
+            "Strong keyword and skill alignment. Review the "
+            "missing skills and improve your project evidence."
+        )
+
+    elif overall_match >= 50:
+
+        recommendation = (
+            "Moderate alignment. Improve your resume with "
+            "relevant skills and project experience."
+        )
+
+    else:
+
+        recommendation = (
+            "Low alignment. Review the job requirements and "
+            "strengthen relevant technical skills and experience."
+        )
+
+    # Final API response
+    return {
+
+        "match_score": round(overall_match, 2),
+
+        "skill_coverage": round(skill_coverage, 2),
+
+        "text_similarity": round(text_similarity, 2),
+
+        "matched_skills": matched_skills,
+
+        "missing_skills": missing_skills,
+
+        "resume_detected_skills": resume_skills,
+
+        "job_detected_skills": job_skills,
+
+        "recommendation": recommendation,
+
+        "suggestions": suggestions,
+
         "project_analysis": project_analysis,
+
+        "education_analysis": education_analysis,
+        
+        "certification_analysis": certification_analysis,
+
         "experience_analysis": experience_analysis,
+
         "analysis_version": "2.0",
+
+        "disclaimer": (
+            "This score is an estimate based on recognized skill "
+            "keywords and text similarity. It is not an ATS score, "
+            "a guarantee of shortlisting, or proof of actual "
+            "skill proficiency."
+        )
     }
