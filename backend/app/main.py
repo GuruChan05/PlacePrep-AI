@@ -3,6 +3,7 @@ import ollama
 from pathlib import Path
 from io import BytesIO
 import re
+import httpx
 
 import joblib
 import numpy as np
@@ -452,3 +453,115 @@ RULES:
             status_code=502,
             detail=f"Interview evaluation failed: {str(e)}"
         )
+
+    
+# --------------------------------------------------
+# DSA CODE EXECUTION
+# --------------------------------------------------
+
+class CodeExecutionRequest(BaseModel):
+    language: str = Field(pattern="^(java|python)$")
+    code: str = Field(min_length=1, max_length=20000)
+    stdin: str = Field(default="", max_length=5000)
+
+
+@app.post("/api/code/execute")
+async def execute_code(request: CodeExecutionRequest):
+
+    code = request.code.strip()
+
+    if not code:
+        raise HTTPException(
+            status_code=400,
+            detail="Please write some code before running."
+        )
+
+    if request.language == "java":
+        filename = "Main.java"
+    else:
+        filename = "main.py"
+
+    payload = {
+        "language": request.language,
+        "version": "*",
+        "files": [
+            {
+                "name": filename,
+                "content": code
+            }
+        ],
+        "stdin": request.stdin,
+        "args": [],
+        "compile_timeout": 10000,
+        "run_timeout": 3000,
+        "compile_memory_limit": -1,
+        "run_memory_limit": -1
+    }
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(20.0)
+        ) as client:
+
+            response = await client.post(
+                "https://emkc.org/api/v2/piston/execute",
+                json=payload
+            )
+
+            response.raise_for_status()
+            result = response.json()
+
+        compile_result = result.get("compile") or {}
+        run_result = result.get("run") or {}
+
+        compile_output = compile_result.get("output", "")
+        stdout = run_result.get("stdout", "")
+        stderr = run_result.get("stderr", "")
+
+        compile_success = (
+            not compile_result
+            or compile_result.get("code", 0) == 0
+        )
+
+        execution_success = (
+            compile_success
+            and run_result.get("code", 0) == 0
+            and not run_result.get("signal")
+        )
+
+        return {
+            "success": execution_success,
+            "language": result.get("language", request.language),
+            "output": stdout,
+            "error": stderr,
+            "compile_output": compile_output,
+            "exit_code": run_result.get("code"),
+            "status": (
+                "Accepted"
+                if execution_success
+                else "Compilation Error"
+                if not compile_success
+                else "Runtime Error"
+            )
+        }
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="Code execution timed out. Please try again."
+        )
+
+    except httpx.HTTPStatusError as error:
+        print("CODE EXECUTION SERVICE ERROR:", error)
+        raise HTTPException(
+            status_code=502,
+            detail="The code execution service is currently unavailable."
+        )
+
+    except Exception as error:
+        print("CODE EXECUTION ERROR:", repr(error))
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to execute code right now."
+        )
+

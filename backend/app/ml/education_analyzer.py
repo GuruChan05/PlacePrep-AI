@@ -52,8 +52,7 @@ DEPARTMENT_KEYWORDS = {
         "cse"
     ],
     "Information Technology": [
-        "information technology",
-        "information technology engineering"
+        "information technology"
     ],
     "Artificial Intelligence": [
         "artificial intelligence",
@@ -81,31 +80,62 @@ DEPARTMENT_KEYWORDS = {
     ],
 }
 
-CERTIFICATION_KEYWORDS = [
-    "python",
-    "java",
-    "javascript",
-    "full stack development",
-    "web development",
-    "machine learning",
-    "artificial intelligence",
-    "data science",
-    "aws",
-    "amazon web services",
-    "azure",
-    "google cloud",
-    "sql",
-    "database management",
-    "react",
-    "cybersecurity",
-    "networking",
-    "cloud computing",
-    "docker",
-    "kubernetes",
-    "salesforce",
-    "software engineering",
-    "agile",
+
+SECTION_HEADINGS = [
+    "career objective",
+    "professional summary",
+    "summary",
+    "education",
+    "technical skills",
+    "skills",
+    "projects",
+    "experience",
+    "work experience",
+    "internship",
+    "certifications",
+    "certificates",
+    "additional information",
+    "achievements",
+    "interests"
 ]
+
+
+def extract_section(text, target_heading):
+    """
+    Extract a resume section even when PDF text extraction
+    places multiple headings on the same line.
+    """
+
+    text = text or ""
+
+    heading_pattern = re.compile(
+        r"(?<![a-z])" + re.escape(target_heading) + r"(?![a-z])",
+        re.IGNORECASE
+    )
+
+    match = heading_pattern.search(text)
+
+    if not match:
+        return ""
+
+    start = match.end()
+    end = len(text)
+
+    for heading in SECTION_HEADINGS:
+        if heading.lower() == target_heading.lower():
+            continue
+
+        next_pattern = re.compile(
+            r"(?<![a-z])" + re.escape(heading) + r"(?![a-z])",
+            re.IGNORECASE
+        )
+
+        next_match = next_pattern.search(text, start)
+
+        if next_match:
+            end = min(end, next_match.start())
+
+    return text[start:end].strip()
 
 
 def analyze_education(resume_text, job_description):
@@ -113,11 +143,16 @@ def analyze_education(resume_text, job_description):
     lower_text = text.lower()
     job_text = (job_description or "").lower()
 
+    education_section = extract_section(text, "education")
+
+    if not education_section:
+        education_section = text
+
     degrees = []
 
     for degree, patterns in DEGREE_PATTERNS.items():
         for pattern in patterns:
-            if re.search(pattern, text, re.IGNORECASE):
+            if re.search(pattern, education_section, re.IGNORECASE):
                 degrees.append(degree)
                 break
 
@@ -127,29 +162,35 @@ def analyze_education(resume_text, job_description):
         if any(keyword in lower_text for keyword in keywords):
             departments.append(department)
 
-    graduation_years = sorted(set(
-        re.findall(
-            r"\b(?:19|20)\d{2}\b",
-            text
-        )
-    ))
-
-    # Prefer years appearing near education-related words.
-    education_years = re.findall(
-        r"(?:graduat\w*|passing|expected|education|degree)"
-        r".{0,60}?\b((?:19|20)\d{2})\b",
-        text,
+    
+    # Detect education date ranges, including month names.
+    date_ranges = re.findall(
+        r"\b((?:19|20)\d{2})\s*[-–—]\s*"
+        r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)?"
+        r"\s*((?:19|20)\d{2})\b",
+        education_section,
         re.IGNORECASE
     )
 
-    if education_years:
-        graduation_years = sorted(set(education_years))
+    if date_ranges:
+        graduation_years = sorted(set(
+            end_year for _, end_year in date_ranges
+        ))
+    else:
+        all_years = re.findall(
+            r"\b(?:19|20)\d{2}\b",
+            education_section
+        )
+        graduation_years = sorted(set(all_years))[-1:]
+
 
     education_requirements = []
 
-    for degree in DEGREE_PATTERNS:
-        if degree.lower() in job_text:
-            education_requirements.append(degree)
+    for degree, patterns in DEGREE_PATTERNS.items():
+        for pattern in patterns:
+            if re.search(pattern, job_text, re.IGNORECASE):
+                education_requirements.append(degree)
+                break
 
     matching_degrees = [
         degree for degree in degrees
@@ -177,20 +218,55 @@ def analyze_education(resume_text, job_description):
 
 def analyze_certifications(resume_text, job_description):
     text = resume_text or ""
-    lower_text = text.lower()
     job_text = (job_description or "").lower()
+
+    certification_section = extract_section(text, "certifications")
+
+    if not certification_section:
+        certification_section = extract_section(text, "certificates")
 
     detected = []
 
-    for certification in CERTIFICATION_KEYWORDS:
-        pattern = r"(?<![a-z0-9])" + re.escape(certification) + r"(?![a-z0-9])"
+    if certification_section:
+        # Split certification entries using common bullet separators.
+        entries = re.split(
+            r"[\n•●▪]+|(?<!\w)[–—](?!\w)",
+            certification_section
+        )
 
-        if re.search(pattern, lower_text):
-            detected.append(certification)
+        for entry in entries:
+            entry = re.sub(r"\s+", " ", entry).strip(" -–—\t")
+
+            if not entry:
+                continue
+
+            # Only retain actual credential/certificate entries.
+            credential_indicators = [
+                "certification",
+                "certificate",
+                "credential",
+                "certified",
+                "agentblazer",
+                "agent blazer"
+            ]
+
+            if any(
+                indicator in entry.lower()
+                for indicator in credential_indicators
+            ):
+                detected.append(entry)
+
+    # Remove duplicate entries while preserving order.
+    detected = list(dict.fromkeys(detected))
 
     relevant = [
-        certification for certification in detected
-        if certification in job_text
+        certification
+        for certification in detected
+        if any(
+            word in job_text
+            for word in re.findall(r"[a-z0-9+#.]+", certification.lower())
+            if len(word) > 2
+        )
     ]
 
     return {

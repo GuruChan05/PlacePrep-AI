@@ -5,8 +5,13 @@ import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+
 import { supabase } from "./lib/supabase";
 import PreparationTracker from "./PreparationTracker";
+import AptitudePreparation from "./AptitudePreparation";
+import DSACodingPractice from "./DSACodingPractice";
+import Notifications from "./Notifications";
+
 import {
   registerUser,
   loginUser,
@@ -28,18 +33,16 @@ import {
   UserRound,
   ClipboardList,
   BarChart3,
-  Target
+  Target,
+  Code2,
+  Bell
 } from "lucide-react";
 
-// Use the deployed backend by default. VITE_API_URL can override this
-// value in local or Vercel environment settings.
 const API = (
   import.meta.env.VITE_API_URL ||
   "https://placeprep-ai-rfps.onrender.com"
 ).replace(/\/+$/, "");
 
-// Convert backend error details (strings, objects, or FastAPI validation
-// arrays) into readable text instead of displaying [object Object].
 function formatApiError(detail) {
   if (detail == null) return "The server returned an unknown error.";
 
@@ -49,13 +52,18 @@ function formatApiError(detail) {
     return detail
       .map((item) => {
         if (typeof item === "string") return item;
+
         if (item && typeof item === "object") {
           const location = Array.isArray(item.loc)
             ? item.loc.join(" → ")
             : "";
-          const message = item.msg || item.message || JSON.stringify(item);
+
+          const message =
+            item.msg || item.message || JSON.stringify(item);
+
           return location ? `${location}: ${message}` : message;
         }
+
         return String(item);
       })
       .join("; ");
@@ -65,6 +73,7 @@ function formatApiError(detail) {
     if (detail.message) return formatApiError(detail.message);
     if (detail.detail) return formatApiError(detail.detail);
     if (detail.error) return formatApiError(detail.error);
+
     try {
       return JSON.stringify(detail);
     } catch {
@@ -122,9 +131,7 @@ function App() {
   const [analysis, setAnalysis] = useState(null);
   const [prediction, setPrediction] = useState(null);
 
-  // --------------------------------------------------
   // AUTH SESSION
-  // --------------------------------------------------
 
   useEffect(() => {
     let mounted = true;
@@ -166,7 +173,6 @@ function App() {
 
     try {
       const savedProfile = await getProfile(current.id);
-
       setProfile(savedProfile);
     } catch (error) {
       setProfile(null);
@@ -176,9 +182,7 @@ function App() {
     }
   }
 
-  // --------------------------------------------------
   // LOGIN AND REGISTRATION
-  // --------------------------------------------------
 
   function updateForm(field, value) {
     setForm((previous) => ({
@@ -277,15 +281,90 @@ function App() {
     }
   }
 
-  // --------------------------------------------------
   // ROLE HELPERS
-  // --------------------------------------------------
 
   const isStaff = profile?.role === "coordinator";
 
-  // --------------------------------------------------
+  // STAFF ANALYTICS CALCULATIONS
+
+  const totalApplications = applications.length;
+
+  const appliedApplications = applications.filter(
+    (app) => (app.status || "applied").toLowerCase() === "applied"
+  ).length;
+
+  const selectedApplications = applications.filter(
+    (app) => app.status?.toLowerCase() === "selected"
+  ).length;
+
+  const shortlistedApplications = applications.filter(
+    (app) => app.status?.toLowerCase() === "shortlisted"
+  ).length;
+
+  const rejectedApplications = applications.filter(
+    (app) => app.status?.toLowerCase() === "rejected"
+  ).length;
+
+  const placementSuccessRate =
+    totalApplications > 0
+      ? ((selectedApplications / totalApplications) * 100).toFixed(1)
+      : "0.0";
+
+  // DEPARTMENT-WISE STUDENT STATISTICS
+
+  const departmentStats = students.reduce((stats, student) => {
+    const department = student.department?.trim() || "Not specified";
+
+    stats[department] = (stats[department] || 0) + 1;
+
+    return stats;
+  }, {});
+
+  // APPLICATION STATUS STATISTICS
+
+  const applicationStatusStats = [
+    {
+      label: "Applied",
+      count: appliedApplications,
+      color: "#64748b"
+    },
+    {
+      label: "Shortlisted",
+      count: shortlistedApplications,
+      color: "#eab308"
+    },
+    {
+      label: "Selected",
+      count: selectedApplications,
+      color: "#16a34a"
+    },
+    {
+      label: "Rejected",
+      count: rejectedApplications,
+      color: "#ef4444"
+    }
+  ];
+
+  // DRIVE-WISE APPLICATION STATISTICS
+
+  const driveStats = drives
+    .map((drive) => {
+      const driveApplications = applications.filter(
+        (application) => application.drive_id === drive.id
+      );
+
+      return {
+        ...drive,
+        applicationCount: driveApplications.length,
+        selectedCount: driveApplications.filter(
+          (application) =>
+            application.status?.toLowerCase() === "selected"
+        ).length
+      };
+    })
+    .sort((a, b) => b.applicationCount - a.applicationCount);
+
   // LOAD PLACEMENT DRIVES
-  // --------------------------------------------------
 
   async function loadDrives() {
     const { data, error } = await supabase
@@ -301,31 +380,42 @@ function App() {
     setDrives(data || []);
   }
 
-  // --------------------------------------------------
   // LOAD STAFF DATA
-  // --------------------------------------------------
 
   async function loadStaffData() {
     if (!isStaff) return;
 
-    const [applicationResult, studentResult, driveResult] =
-      await Promise.all([
-        supabase
-          .from("applications")
-          .select("*")
-          .order("created_at", { ascending: false }),
+    const [
+      applicationResult,
+      studentResult,
+      driveResult
+    ] = await Promise.all([
+      supabase
+        .from("applications")
+        .select("*")
+        .order("created_at", { ascending: false }),
 
-        supabase
-          .from("profiles")
-          .select("id, full_name, email, role")
-          .eq("role", "student")
-          .order("full_name"),
+      supabase
+        .from("profiles")
+        .select(`
+          id,
+          full_name,
+          email,
+          role,
+          roll_number,
+          department,
+          degree,
+          batch,
+          year_of_study
+        `)
+        .eq("role", "student")
+        .order("full_name"),
 
-        supabase
-          .from("drives")
-          .select("*")
-          .order("created_at", { ascending: false })
-      ]);
+      supabase
+        .from("drives")
+        .select("*")
+        .order("created_at", { ascending: false })
+    ]);
 
     if (applicationResult.error) {
       setNotice(applicationResult.error.message);
@@ -356,9 +446,7 @@ function App() {
     }
   }, [user, profile]);
 
-  // --------------------------------------------------
   // STUDENT APPLICATION
-  // --------------------------------------------------
 
   async function apply(driveId) {
     if (!user || isStaff) return;
@@ -396,9 +484,7 @@ function App() {
     }
   }
 
-  // --------------------------------------------------
   // STAFF: CREATE PLACEMENT DRIVE
-  // --------------------------------------------------
 
   async function createDrive(event) {
     event.preventDefault();
@@ -448,9 +534,7 @@ function App() {
     }
   }
 
-  // --------------------------------------------------
   // STAFF: UPDATE APPLICATION STATUS
-  // --------------------------------------------------
 
   async function updateApplicationStatus(applicationId, status) {
     if (!isStaff) return;
@@ -476,9 +560,7 @@ function App() {
     setNotice("Application status updated.");
   }
 
-  // --------------------------------------------------
   // RESUME ANALYZER
-  // --------------------------------------------------
 
   async function handleResumePdfUpload(event) {
     const file = event.target.files?.[0];
@@ -488,7 +570,10 @@ function App() {
     setNotice("");
     setAnalysis(null);
 
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+    if (
+      file.type !== "application/pdf" &&
+      !file.name.toLowerCase().endsWith(".pdf")
+    ) {
       setNotice("Please upload a PDF file.");
       event.target.value = "";
       return;
@@ -497,7 +582,9 @@ function App() {
     const maxFileSize = 10 * 1024 * 1024;
 
     if (file.size > maxFileSize) {
-      setNotice("The PDF is too large. Please upload a file smaller than 10 MB.");
+      setNotice(
+        "The PDF is too large. Please upload a file smaller than 10 MB."
+      );
       event.target.value = "";
       return;
     }
@@ -506,56 +593,70 @@ function App() {
     setSelectedResumeFile("");
 
     try {
-      
-const arrayBuffer = await file.arrayBuffer();
-const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-const pageTexts = [];
+      const arrayBuffer = await file.arrayBuffer();
 
-for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-  const page = await pdf.getPage(pageNumber);
-  const textContent = await page.getTextContent();
+      const pdf = await pdfjsLib.getDocument({
+        data: arrayBuffer
+      }).promise;
 
-  let pageText = "";
-  let previousY = null;
+      const pageTexts = [];
 
-  for (const item of textContent.items) {
-    if (!("str" in item) || !item.str.trim()) continue;
+      for (
+        let pageNumber = 1;
+        pageNumber <= pdf.numPages;
+        pageNumber += 1
+      ) {
+        const page = await pdf.getPage(pageNumber);
+        const textContent = await page.getTextContent();
 
-    const currentY = item.transform?.[5];
+        let pageText = "";
+        let previousY = null;
 
-    if (
-      previousY !== null &&
-      currentY !== undefined &&
-      Math.abs(previousY - currentY) > 2
-    ) {
-      pageText += "\n";
-    } else if (pageText && !pageText.endsWith("\n")) {
-      pageText += " ";
-    }
+        for (const item of textContent.items) {
+          if (!("str" in item) || !item.str.trim()) continue;
 
-    pageText += item.str;
-    previousY = currentY ?? previousY;
-  }
+          const currentY = item.transform?.[5];
 
-  pageTexts.push(pageText);
-}
+          if (
+            previousY !== null &&
+            currentY !== undefined &&
+            Math.abs(previousY - currentY) > 2
+          ) {
+            pageText += "\n";
+          } else if (
+            pageText &&
+            !pageText.endsWith("\n")
+          ) {
+            pageText += " ";
+          }
 
-const extractedText = pageTexts.join("\n").trim();
+          pageText += item.str;
+          previousY = currentY ?? previousY;
+        }
 
-if (!extractedText) {
-  throw new Error(
-    "No readable text was found in this PDF. Please use a text-based PDF or paste your resume manually."
-  );
-}
+        pageTexts.push(pageText);
+      }
 
-setResumeText(extractedText);
-setSelectedResumeFile(file.name);
-setNotice("Resume PDF uploaded and text extracted successfully.");
+      const extractedText = pageTexts.join("\n").trim();
 
+      if (!extractedText) {
+        throw new Error(
+          "No readable text was found in this PDF. Please use a text-based PDF or paste your resume manually."
+        );
+      }
+
+      setResumeText(extractedText);
+      setSelectedResumeFile(file.name);
+
+      setNotice(
+        "Resume PDF uploaded and text extracted successfully."
+      );
     } catch (error) {
       setNotice(
-        error?.message || "Unable to read this PDF. Please try another PDF file."
+        error?.message ||
+        "Unable to read this PDF. Please try another PDF file."
       );
+
       setSelectedResumeFile("");
     } finally {
       setResumeFileLoading(false);
@@ -568,7 +669,9 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
     setNotice("");
 
     if (!resumeText.trim() || !jobText.trim()) {
-      setNotice("Please provide both resume content and the job description.");
+      setNotice(
+        "Please provide both resume content and the job description."
+      );
       return;
     }
 
@@ -576,22 +679,25 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
     setAnalysis(null);
 
     try {
-        console.log("ACTUAL RESUME TEXT SENT TO API:");
-        console.log(resumeText);
+      console.log("ACTUAL RESUME TEXT SENT TO API:");
+      console.log(resumeText);
 
-      const response = await fetch(`${API}/api/ml/resume-match`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          resume_text: resumeText.trim(),
-          job_description: jobText.trim()
-        })
-      });
+      const response = await fetch(
+        `${API}/api/ml/resume-match`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            resume_text: resumeText.trim(),
+            job_description: jobText.trim()
+          })
+        }
+      );
 
-      // Read text first so non-JSON server responses are handled safely.
       const responseText = await response.text();
+
       let result = {};
 
       if (responseText) {
@@ -606,7 +712,9 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
       console.log("Resume API response:", result);
 
       if (!response.ok) {
-        const detail = result.detail || result.message || result.error || result;
+        const detail =
+          result.detail || result.message || result.error || result;
+
         throw new Error(
           formatApiError(detail) ||
           `Resume analysis failed (HTTP ${response.status}).`
@@ -614,12 +722,15 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
       }
 
       if (!result || typeof result !== "object") {
-        throw new Error("The backend returned an unexpected response.");
+        throw new Error(
+          "The backend returned an unexpected response."
+        );
       }
 
       setAnalysis(result);
     } catch (error) {
       console.error("Resume analysis error:", error);
+
       setNotice(
         formatApiError(error?.message || error) ||
         "Unable to analyze the resume. Please try again."
@@ -629,9 +740,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
     }
   }
 
-  // --------------------------------------------------
   // PLACEMENT PREDICTOR
-  // --------------------------------------------------
 
   async function predictPlacement(event) {
     event.preventDefault();
@@ -677,9 +786,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
     }
   }
 
-  // --------------------------------------------------
   // STUDENT AUTH SCREEN
-  // --------------------------------------------------
 
   if (!user) {
     return (
@@ -689,6 +796,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             <div className="brand-icon">
               <GraduationCap />
             </div>
+
             <span>
               PlacePrep<span className="accent"> AI</span>
             </span>
@@ -712,7 +820,9 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             <button
               type="button"
               className={
-                authRole === "student" ? "role-option active" : "role-option"
+                authRole === "student"
+                  ? "role-option active"
+                  : "role-option"
               }
               onClick={() => {
                 setAuthRole("student");
@@ -726,7 +836,9 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             <button
               type="button"
               className={
-                authRole === "staff" ? "role-option active" : "role-option"
+                authRole === "staff"
+                  ? "role-option active"
+                  : "role-option"
               }
               onClick={() => {
                 setAuthRole("staff");
@@ -739,10 +851,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             </button>
           </div>
 
-          <form
-            onSubmit={submitAuth}
-            className="form-stack"
-          >
+          <form onSubmit={submitAuth} className="form-stack">
             {mode === "signup" && authRole === "student" && (
               <>
                 <label>
@@ -861,10 +970,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
               />
             </label>
 
-            <button
-              className="primary full"
-              disabled={loading}
-            >
+            <button className="primary full" disabled={loading}>
               {loading
                 ? "Please wait..."
                 : mode === "signup"
@@ -875,11 +981,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             </button>
           </form>
 
-          {notice && (
-            <div className="notice">
-              {notice}
-            </div>
-          )}
+          {notice && <div className="notice">{notice}</div>}
 
           {authRole === "student" && (
             <p className="switch">
@@ -897,9 +999,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                   setNotice("");
                 }}
               >
-                {mode === "signup"
-                  ? "Sign in"
-                  : "Create account"}
+                {mode === "signup" ? "Sign in" : "Create account"}
               </button>
             </p>
           )}
@@ -915,18 +1015,18 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
     );
   }
 
-  // --------------------------------------------------
   // PROFILE LOADING
-  // --------------------------------------------------
 
   if (!profile) {
     return (
       <div className="auth-shell">
         <div className="auth-card">
           <h2>Loading your profile...</h2>
+
           <p className="muted">
             If this takes too long, check your Supabase profiles table.
           </p>
+
           <button className="secondary" onClick={signOut}>
             Sign out
           </button>
@@ -935,19 +1035,20 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
     );
   }
 
-  // --------------------------------------------------
   // ROLE-BASED NAVIGATION
-  // --------------------------------------------------
 
   const studentNav = [
     ["Overview", LayoutDashboard],
     ["Placement Drives", BriefcaseBusiness],
+    ["Notifications", Bell],
     ["My Profile", UserRound],
     ["Resume Analyzer", FileText],
     ["Placement Predictor", Sparkles],
     ["Mock Interview", Mic],
     ["Interview Analytics", BarChart3],
-    ["Preparation Tracker", Target]
+    ["Preparation Tracker", Target],
+    ["Aptitude Preparation", GraduationCap],
+    ["DSA Coding Practice", Code2]
   ];
 
   const staffNav = [
@@ -959,9 +1060,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
 
   const nav = isStaff ? staffNav : studentNav;
 
-  // --------------------------------------------------
   // MAIN DASHBOARD
-  // --------------------------------------------------
 
   return (
     <div className="app-shell">
@@ -1053,6 +1152,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             <div className="eyebrow">
               PLACEPREP AI / {isStaff ? "STAFF" : "STUDENT"} WORKSPACE
             </div>
+
             <h2>{active}</h2>
           </div>
 
@@ -1071,9 +1171,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </div>
         )}
 
-        {/* ---------------------------------------- */}
         {/* OVERVIEW */}
-        {/* ---------------------------------------- */}
 
         {active === "Overview" && (
           <>
@@ -1090,6 +1188,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                     ? "Manage placements,"
                     : "Prepare with purpose,"}
                   <br />
+
                   <span className="gradient-text">
                     {isStaff
                       ? "empower student careers."
@@ -1124,31 +1223,320 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             </section>
 
             {isStaff ? (
-              <div className="dashboard-stats">
-                <div className="panel stat-card">
-                  <BriefcaseBusiness />
-                  <span>Total drives</span>
-                  <strong>{drives.length}</strong>
+              <>
+                {/* STAFF STATISTICS */}
+
+                <div className="dashboard-stats">
+                  <div className="panel stat-card">
+                    <BriefcaseBusiness />
+                    <span>Total drives</span>
+                    <strong>{drives.length}</strong>
+                  </div>
+
+                  <div className="panel stat-card">
+                    <ClipboardList />
+                    <span>Total applications</span>
+                    <strong>{totalApplications}</strong>
+                  </div>
+
+                  <div className="panel stat-card">
+                    <Users />
+                    <span>Registered students</span>
+                    <strong>{students.length}</strong>
+                  </div>
+
+                  <div className="panel stat-card">
+                    <GraduationCap />
+                    <span>Selected applications</span>
+                    <strong>{selectedApplications}</strong>
+                  </div>
+
+                  <div className="panel stat-card">
+                    <Target />
+                    <span>Shortlisted applications</span>
+                    <strong>{shortlistedApplications}</strong>
+                  </div>
+
+                  <div className="panel stat-card">
+                    <X />
+                    <span>Rejected applications</span>
+                    <strong>{rejectedApplications}</strong>
+                  </div>
+
+                  <div className="panel stat-card">
+                    <BarChart3 />
+                    <span>Placement success rate</span>
+                    <strong>{placementSuccessRate}%</strong>
+                  </div>
                 </div>
 
-                <div className="panel stat-card">
-                  <ClipboardList />
-                  <span>Total applications</span>
-                  <strong>{applications.length}</strong>
+                {/* ANALYTICS REFRESH */}
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    marginTop: "20px"
+                  }}
+                >
+                  <button
+                    className="secondary"
+                    onClick={loadStaffData}
+                  >
+                    Refresh Analytics
+                  </button>
                 </div>
 
-                <div className="panel stat-card">
-                  <Users />
-                  <span>Registered students</span>
-                  <strong>{students.length}</strong>
+                {/* APPLICATION STATUS AND DEPARTMENT ANALYTICS */}
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(280px, 1fr))",
+                    gap: "20px",
+                    marginTop: "20px"
+                  }}
+                >
+                  {/* APPLICATION STATUS DISTRIBUTION */}
+
+                  <section className="panel content-panel">
+                    <h3>Application Status Distribution</h3>
+
+                    <p className="muted">
+                      Current status of applications recorded in PlacePrep AI.
+                    </p>
+
+                    {totalApplications === 0 ? (
+                      <p className="empty">
+                        No application data available yet.
+                      </p>
+                    ) : (
+                      <div
+                        style={{
+                          display: "grid",
+                          gap: "20px",
+                          marginTop: "20px"
+                        }}
+                      >
+                        {applicationStatusStats.map((item) => {
+                          const percentage =
+                            (item.count / totalApplications) * 100;
+
+                          return (
+                            <div key={item.label}>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  gap: "10px",
+                                  marginBottom: "8px"
+                                }}
+                              >
+                                <strong>{item.label}</strong>
+
+                                <span className="muted">
+                                  {item.count} ({percentage.toFixed(1)}%)
+                                </span>
+                              </div>
+
+                              <div
+                                style={{
+                                  height: "10px",
+                                  background: "rgba(128,128,128,0.18)",
+                                  borderRadius: "20px",
+                                  overflow: "hidden"
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${percentage}%`,
+                                    height: "100%",
+                                    background: item.color,
+                                    borderRadius: "20px",
+                                    transition: "width 0.4s ease"
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* DEPARTMENT-WISE STUDENT DISTRIBUTION */}
+
+                  <section className="panel content-panel">
+                    <h3>Department-wise Student Distribution</h3>
+
+                    <p className="muted">
+                      Registered students grouped by department.
+                    </p>
+
+                    {Object.keys(departmentStats).length === 0 ? (
+                      <p className="empty">
+                        No student data available yet.
+                      </p>
+                    ) : (
+                      <div
+                        style={{
+                          display: "grid",
+                          gap: "20px",
+                          marginTop: "20px"
+                        }}
+                      >
+                        {Object.entries(departmentStats)
+                          .sort((a, b) => b[1] - a[1])
+                          .map(([department, count]) => {
+                            const percentage =
+                              students.length > 0
+                                ? (count / students.length) * 100
+                                : 0;
+
+                            return (
+                              <div key={department}>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    gap: "10px",
+                                    flexWrap: "wrap",
+                                    marginBottom: "8px"
+                                  }}
+                                >
+                                  <strong>{department}</strong>
+
+                                  <span className="muted">
+                                    {count} students (
+                                    {percentage.toFixed(1)}%)
+                                  </span>
+                                </div>
+
+                                <div
+                                  style={{
+                                    width: "100%",
+                                    height: "10px",
+                                    background: "rgba(128,128,128,0.18)",
+                                    borderRadius: "20px",
+                                    overflow: "hidden"
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      width: `${percentage}%`,
+                                      height: "100%",
+                                      background:
+                                        "linear-gradient(90deg, #6366f1, #8b5cf6)",
+                                      borderRadius: "20px",
+                                      transition: "width 0.4s ease"
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </section>
                 </div>
-              </div>
+
+                {/* DRIVE-WISE APPLICATION ANALYTICS */}
+
+                <section
+                  className="panel content-panel"
+                  style={{ marginTop: "20px" }}
+                >
+                  <h3>Drive-wise Application Analytics</h3>
+
+                  <p className="muted">
+                    Compare applications and selected candidates across published drives.
+                  </p>
+
+                  {driveStats.length === 0 ? (
+                    <p className="empty">
+                      No placement drives available yet.
+                    </p>
+                  ) : (
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Company</th>
+                            <th>Job Role</th>
+                            <th>Total Applications</th>
+                            <th>Selected</th>
+                            <th>Application Share</th>
+                          </tr>
+                        </thead>
+
+                        <tbody>
+                          {driveStats.map((drive) => {
+                            const percentage =
+                              totalApplications > 0
+                                ? (drive.applicationCount /
+                                    totalApplications) *
+                                  100
+                                : 0;
+
+                            return (
+                              <tr key={drive.id}>
+                                <td>
+                                  <strong>{drive.company_name}</strong>
+                                </td>
+
+                                <td>
+                                  {drive.job_role || "Not specified"}
+                                </td>
+
+                                <td>{drive.applicationCount}</td>
+
+                                <td>{drive.selectedCount}</td>
+
+                                <td>
+                                  <div style={{ minWidth: "100px" }}>
+                                    <strong>
+                                      {percentage.toFixed(1)}%
+                                    </strong>
+
+                                    <div
+                                      style={{
+                                        height: "7px",
+                                        background:
+                                          "rgba(128,128,128,0.18)",
+                                        borderRadius: "20px",
+                                        overflow: "hidden",
+                                        marginTop: "6px"
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          width: `${percentage}%`,
+                                          height: "100%",
+                                          background: "#6366f1",
+                                          borderRadius: "20px"
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </>
             ) : (
               <div className="panel content-panel">
                 <h3>Welcome, {profile.full_name}</h3>
+
                 <p className="muted">
                   Your academic details are saved in your student profile.
                 </p>
+
                 <button
                   className="secondary"
                   onClick={() => setActive("My Profile")}
@@ -1160,19 +1548,19 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </>
         )}
 
-        {/* ---------------------------------------- */}
         {/* STUDENT PROFILE */}
-        {/* ---------------------------------------- */}
 
         {active === "My Profile" && !isStaff && (
           <section className="panel content-panel">
             <div className="section-heading">
               <div>
                 <h3>My student profile</h3>
+
                 <p className="muted">
                   Your personal and academic information.
                 </p>
               </div>
+
               <span className="tag">Student</span>
             </div>
 
@@ -1224,15 +1612,14 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </section>
         )}
 
-        {/* ---------------------------------------- */}
         {/* STUDENT PLACEMENT DRIVES */}
-        {/* ---------------------------------------- */}
 
         {active === "Placement Drives" && !isStaff && (
           <section className="panel content-panel">
             <div className="section-heading">
               <div>
                 <h3>Available placement opportunities</h3>
+
                 <p className="muted">
                   Drives published by your placement coordinator.
                 </p>
@@ -1252,19 +1639,25 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                 <div className="drive-row" key={drive.id}>
                   <div>
                     <span className="tag">{drive.status}</span>
+
                     <h3>{drive.company_name}</h3>
+
                     <p>{drive.job_role}</p>
+
                     <small>
                       {drive.package || "Package not specified"}
                       {" · "}
-                      Deadline: {drive.application_deadline || "Not specified"}
+                      Deadline:{" "}
+                      {drive.application_deadline || "Not specified"}
                     </small>
+
                     {drive.description && (
                       <p>{drive.description}</p>
                     )}
                   </div>
 
-                  {drive.status === "open" && drive.application_form_url ? (
+                  {drive.status === "open" &&
+                  drive.application_form_url ? (
                     <a
                       className="primary"
                       href={drive.application_form_url}
@@ -1274,7 +1667,11 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                       Apply Now
                     </a>
                   ) : (
-                    <button className="secondary" type="button" disabled>
+                    <button
+                      className="secondary"
+                      type="button"
+                      disabled
+                    >
                       {drive.status !== "open"
                         ? "Drive Closed"
                         : "Form Not Available"}
@@ -1286,9 +1683,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </section>
         )}
 
-        {/* ---------------------------------------- */}
         {/* STAFF: MANAGE DRIVES */}
-        {/* ---------------------------------------- */}
 
         {active === "Manage Drives" && isStaff && (
           <section className="panel content-panel">
@@ -1375,24 +1770,25 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                 </label>
 
                 <label>
-  Google Form Application Link
-  <input
-    required
-    type="url"
-    value={driveForm.application_form_url}
-    onChange={(event) =>
-      setDriveForm({
-        ...driveForm,
-        application_form_url: event.target.value
-      })
-    }
-    placeholder="https://docs.google.com/forms/d/e/..."
-  />
-  <small>
-    Paste the company's Google Form link. Its responses
-    should be connected to a Google Sheet.
-  </small>
-</label>
+                  Google Form Application Link
+                  <input
+                    required
+                    type="url"
+                    value={driveForm.application_form_url}
+                    onChange={(event) =>
+                      setDriveForm({
+                        ...driveForm,
+                        application_form_url: event.target.value
+                      })
+                    }
+                    placeholder="https://docs.google.com/forms/d/e/..."
+                  />
+
+                  <small>
+                    Paste the company's Google Form link. Its responses
+                    should be connected to a Google Sheet.
+                  </small>
+                </label>
 
                 <label>
                   Application deadline
@@ -1416,6 +1812,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
 
             <div className="section-heading">
               <h3>Published drives</h3>
+
               <button className="secondary" onClick={loadDrives}>
                 Refresh
               </button>
@@ -1425,13 +1822,17 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
               <div className="drive-row" key={drive.id}>
                 <div>
                   <span className="tag">{drive.status}</span>
+
                   <h3>{drive.company_name}</h3>
+
                   <p>{drive.job_role}</p>
+
                   <small>
                     {drive.application_form_url
                       ? "Google Form linked"
                       : "No application form linked"}
                   </small>
+
                   {drive.application_form_url && (
                     <p>
                       <a
@@ -1449,22 +1850,24 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </section>
         )}
 
-        {/* ---------------------------------------- */}
         {/* STAFF: APPLICATIONS */}
-        {/* ---------------------------------------- */}
 
         {active === "Applications" && isStaff && (
           <section className="panel content-panel">
             <div className="section-heading">
               <div>
                 <h3>Student applications</h3>
+
                 <p className="muted">
-                  View student and company details, check the current application
-                  status, and update each student's progress.
+                  View student and company details, check the current
+                  application status, and update each student's progress.
                 </p>
               </div>
 
-              <button className="secondary" onClick={loadStaffData}>
+              <button
+                className="secondary"
+                onClick={loadStaffData}
+              >
                 Refresh
               </button>
             </div>
@@ -1489,37 +1892,51 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                   <tbody>
                     {applications.map((application) => {
                       const student = students.find(
-                        (item) => item.id === application.student_id
+                        (item) =>
+                          item.id === application.student_id
                       );
+
                       const drive = drives.find(
                         (item) => item.id === application.drive_id
                       );
+
                       const appliedDate =
-                        application.applied_at || application.created_at;
+                        application.applied_at ||
+                        application.created_at;
 
                       return (
                         <tr key={application.id}>
                           <td>
                             <strong>
-                              {student?.full_name || "Student profile unavailable"}
+                              {student?.full_name ||
+                                "Student profile unavailable"}
                             </strong>
+
                             {student?.email && (
-                              <div className="muted">{student.email}</div>
+                              <div className="muted">
+                                {student.email}
+                              </div>
                             )}
                           </td>
+
                           <td>
                             <strong>
                               {drive?.company_name || "Drive unavailable"}
                             </strong>
+
                             {drive?.job_role && (
-                              <div className="muted">{drive.job_role}</div>
+                              <div className="muted">
+                                {drive.job_role}
+                              </div>
                             )}
                           </td>
+
                           <td>
                             {appliedDate
                               ? new Date(appliedDate).toLocaleDateString()
                               : "—"}
                           </td>
+
                           <td>
                             <span className="tag">
                               {(application.status || "applied")
@@ -1528,6 +1945,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                                 (application.status || "applied").slice(1)}
                             </span>
                           </td>
+
                           <td>
                             <select
                               value={application.status || "applied"}
@@ -1537,10 +1955,14 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                                   event.target.value
                                 )
                               }
-                              aria-label={`Update status for ${student?.full_name || "student application"}`}
+                              aria-label={`Update status for ${
+                                student?.full_name || "student application"
+                              }`}
                             >
                               <option value="applied">Applied</option>
-                              <option value="shortlisted">Shortlisted</option>
+                              <option value="shortlisted">
+                                Shortlisted
+                              </option>
                               <option value="selected">Selected</option>
                               <option value="rejected">Rejected</option>
                             </select>
@@ -1555,21 +1977,23 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </section>
         )}
 
-        {/* ---------------------------------------- */}
         {/* STAFF: STUDENT LIST */}
-        {/* ---------------------------------------- */}
 
         {active === "Students" && isStaff && (
           <section className="panel content-panel">
             <div className="section-heading">
               <div>
                 <h3>Registered students</h3>
+
                 <p className="muted">
                   View student academic information.
                 </p>
               </div>
 
-              <button className="secondary" onClick={loadStaffData}>
+              <button
+                className="secondary"
+                onClick={loadStaffData}
+              >
                 Refresh
               </button>
             </div>
@@ -1608,9 +2032,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
           </section>
         )}
 
-        {/* ---------------------------------------- */}
         {/* RESUME ANALYZER */}
-        {/* ---------------------------------------- */}
 
         {active === "Resume Analyzer" && !isStaff && (
           <section className="panel content-panel">
@@ -1623,24 +2045,34 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
             <form className="two-col" onSubmit={analyzeResume}>
               <label>
                 Upload resume PDF
+
                 <input
                   type="file"
                   accept=".pdf,application/pdf"
                   onChange={handleResumePdfUpload}
                   disabled={resumeFileLoading || loading}
                 />
+
                 <small className="muted">
                   PDF only, maximum file size 10 MB. Text-based PDFs are supported.
                 </small>
+
                 {resumeFileLoading && (
-                  <p className="muted">Reading PDF and extracting text...</p>
+                  <p className="muted">
+                    Reading PDF and extracting text...
+                  </p>
                 )}
+
                 {selectedResumeFile && (
                   <p className="muted">
                     Uploaded: {selectedResumeFile}
                   </p>
                 )}
-                <span>Resume text (you can edit the extracted text)</span>
+
+                <span>
+                  Resume text (you can edit the extracted text)
+                </span>
+
                 <textarea
                   required
                   rows="8"
@@ -1654,6 +2086,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
 
               <label>
                 Job description
+
                 <textarea
                   required
                   rows="8"
@@ -1674,171 +2107,349 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
               <div className="result resume-analysis-report">
                 <div className="resume-report-heading">
                   <div>
-                    <p className="eyebrow">PLACEPREP AI · RESUME INTELLIGENCE</p>
+                    <p className="eyebrow">
+                      PLACEPREP AI · RESUME INTELLIGENCE
+                    </p>
+
                     <h2>Resume Analysis Report</h2>
+
                     <p className="muted">
                       A detailed comparison of your resume with the job description.
                     </p>
                   </div>
+
                   <div className="resume-overall-score">
                     <span>Overall match</span>
-                    <strong>{Number(analysis.match_score ?? 0).toFixed(1)}%</strong>
+
+                    <strong>
+                      {Number(analysis.match_score ?? 0).toFixed(1)}%
+                    </strong>
                   </div>
                 </div>
 
                 <div className="analysis-score-grid">
                   <div className="analysis-score-card">
                     <span>Technical skill coverage</span>
-                    <strong>{Number(analysis.skill_coverage ?? analysis.skill_match_percentage ?? 0).toFixed(1)}%</strong>
+
+                    <strong>
+                      {Number(
+                        analysis.skill_coverage ??
+                        analysis.skill_match_percentage ??
+                        0
+                      ).toFixed(1)}%
+                    </strong>
                   </div>
+
                   <div className="analysis-score-card">
                     <span>Text similarity</span>
-                    <strong>{Number(analysis.text_similarity ?? 0).toFixed(1)}%</strong>
+
+                    <strong>
+                      {Number(analysis.text_similarity ?? 0).toFixed(1)}%
+                    </strong>
                   </div>
+
                   <div className="analysis-score-card">
                     <span>Matched skills</span>
-                    <strong>{(analysis.matched_skills || []).length}</strong>
+
+                    <strong>
+                      {(analysis.matched_skills || []).length}
+                    </strong>
                   </div>
                 </div>
 
                 <div className="analysis-section">
                   <h3>Matched technical skills</h3>
+
                   {(analysis.matched_skills || []).length > 0 ? (
                     <div className="skill-list">
                       {analysis.matched_skills.map((skill) => (
-                        <span className="skill-tag matched" key={skill}>✓ {skill}</span>
+                        <span
+                          className="skill-tag matched"
+                          key={skill}
+                        >
+                          ✓ {skill}
+                        </span>
                       ))}
                     </div>
                   ) : (
-                    <p className="muted">No recognized technical skills were found in both texts.</p>
+                    <p className="muted">
+                      No recognized technical skills were found in both texts.
+                    </p>
                   )}
                 </div>
 
                 <div className="analysis-section">
                   <h3>Skills to review</h3>
+
                   {(analysis.missing_skills || []).length > 0 ? (
                     <div className="skill-list">
                       {analysis.missing_skills.map((skill) => (
-                        <span className="skill-tag missing" key={skill}>＋ {skill}</span>
+                        <span
+                          className="skill-tag missing"
+                          key={skill}
+                        >
+                          ＋ {skill}
+                        </span>
                       ))}
                     </div>
                   ) : (
-                    <p className="muted">No missing skills were identified from the analyzer's recognized skill list.</p>
+                    <p className="muted">
+                      No missing skills were identified from the analyzer's recognized skill list.
+                    </p>
                   )}
-                  <p className="tiny">These are suggestions to review, not proof that you lack these skills.</p>
+
+                  <p className="tiny">
+                    These are suggestions to review, not proof that you lack these skills.
+                  </p>
                 </div>
 
                 <div className="analysis-two-column">
                   <div className="analysis-section">
                     <h3>Skills detected in your resume</h3>
+
                     {(analysis.resume_detected_skills || []).length > 0 ? (
                       <div className="skill-list">
                         {analysis.resume_detected_skills.map((skill) => (
-                          <span className="skill-tag" key={skill}>{skill}</span>
+                          <span className="skill-tag" key={skill}>
+                            {skill}
+                          </span>
                         ))}
                       </div>
-                    ) : <p className="muted">No recognized skills detected.</p>}
+                    ) : (
+                      <p className="muted">
+                        No recognized skills detected.
+                      </p>
+                    )}
                   </div>
+
                   <div className="analysis-section">
                     <h3>Skills detected in the job description</h3>
+
                     {(analysis.job_detected_skills || []).length > 0 ? (
                       <div className="skill-list">
                         {analysis.job_detected_skills.map((skill) => (
-                          <span className="skill-tag" key={skill}>{skill}</span>
+                          <span className="skill-tag" key={skill}>
+                            {skill}
+                          </span>
                         ))}
                       </div>
-                    ) : <p className="muted">No recognized skills detected.</p>}
+                    ) : (
+                      <p className="muted">
+                        No recognized skills detected.
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 {analysis.job_role_analysis && (
                   <div className="analysis-section">
                     <h3>Job role compatibility</h3>
+
                     <div className="analysis-score-grid">
                       <div className="analysis-score-card">
                         <span>Detected role</span>
-                        <strong>{analysis.job_role_analysis.detected_job_role || "Not identified"}</strong>
+
+                        <strong>
+                          {analysis.job_role_analysis.detected_job_role ||
+                            "Not identified"}
+                        </strong>
                       </div>
+
                       <div className="analysis-score-card">
                         <span>Role skill match</span>
-                        <strong>{Number(analysis.job_role_analysis.role_match_percentage ?? 0).toFixed(1)}%</strong>
+
+                        <strong>
+                          {Number(
+                            analysis.job_role_analysis.role_match_percentage ?? 0
+                          ).toFixed(1)}%
+                        </strong>
                       </div>
+
                       <div className="analysis-score-card">
                         <span>Role alignment</span>
-                        <strong>{analysis.job_role_analysis.role_match_status || "Not available"}</strong>
+
+                        <strong>
+                          {analysis.job_role_analysis.role_match_status ||
+                            "Not available"}
+                        </strong>
                       </div>
                     </div>
+
                     <p className="muted">
-                      {analysis.job_role_analysis.matched_role_skill_count ?? 0} of {analysis.job_role_analysis.required_role_skill_count ?? 0} role-related skills matched.
+                      {analysis.job_role_analysis.matched_role_skill_count ?? 0}
+                      {" "}of{" "}
+                      {analysis.job_role_analysis.required_role_skill_count ?? 0}
+                      {" "}role-related skills matched.
                     </p>
-                    {Array.isArray(analysis.job_role_analysis.matched_role_skills) && analysis.job_role_analysis.matched_role_skills.length > 0 && (
-                      <>
-                        <h4>Matched role skills</h4>
-                        <div className="skill-list">
-                          {analysis.job_role_analysis.matched_role_skills.map((skill) => <span className="skill-tag matched" key={skill}>✓ {skill}</span>)}
-                        </div>
-                      </>
-                    )}
-                    {Array.isArray(analysis.job_role_analysis.missing_role_skills) && analysis.job_role_analysis.missing_role_skills.length > 0 && (
-                      <>
-                        <h4>Role skills to review</h4>
-                        <div className="skill-list">
-                          {analysis.job_role_analysis.missing_role_skills.map((skill) => <span className="skill-tag missing" key={skill}>＋ {skill}</span>)}
-                        </div>
-                      </>
-                    )}
+
+                    {Array.isArray(
+                      analysis.job_role_analysis.matched_role_skills
+                    ) &&
+                      analysis.job_role_analysis.matched_role_skills.length > 0 && (
+                        <>
+                          <h4>Matched role skills</h4>
+
+                          <div className="skill-list">
+                            {analysis.job_role_analysis.matched_role_skills.map(
+                              (skill) => (
+                                <span
+                                  className="skill-tag matched"
+                                  key={skill}
+                                >
+                                  ✓ {skill}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                    {Array.isArray(
+                      analysis.job_role_analysis.missing_role_skills
+                    ) &&
+                      analysis.job_role_analysis.missing_role_skills.length > 0 && (
+                        <>
+                          <h4>Role skills to review</h4>
+
+                          <div className="skill-list">
+                            {analysis.job_role_analysis.missing_role_skills.map(
+                              (skill) => (
+                                <span
+                                  className="skill-tag missing"
+                                  key={skill}
+                                >
+                                  ＋ {skill}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </>
+                      )}
                   </div>
                 )}
 
-                 {(analysis.project_analysis || analysis.project_details) && (
-                    <div className="analysis-section">
+                {(analysis.project_analysis ||
+                  analysis.project_details) && (
+                  <div className="analysis-section">
                     <h3>Project evidence</h3>
+
                     <p className="muted">
-                      {analysis.project_analysis.section_found ? "A project section was detected in your resume." : "No project section was detected."}
-                      {" "}{analysis.project_analysis.evidence_count ?? 0} evidence item(s) found.
+                      {analysis.project_analysis?.section_found
+                        ? "A project section was detected in your resume."
+                        : "No project section was detected."}
+
+                      {" "}
+                      {analysis.project_analysis?.evidence_count ?? 0}
+                      {" "}evidence item(s) found.
                     </p>
-                    {(analysis.project_analysis.evidence || []).length > 0 ? (
+
+                    {(analysis.project_analysis?.evidence || []).length > 0 ? (
                       <ul className="analysis-suggestions">
-                        {analysis.project_analysis.evidence.map((item, index) => <li key={`project-${index}`}>{item}</li>)}
+                        {analysis.project_analysis.evidence.map(
+                          (item, index) => (
+                            <li key={`project-${index}`}>{item}</li>
+                          )
+                        )}
                       </ul>
-                    ) : <p className="muted">No project evidence extracted.</p>}
+                    ) : (
+                      <p className="muted">
+                        No project evidence extracted.
+                      </p>
+                    )}
                   </div>
                 )}
 
-                {(analysis.experience_analysis || analysis.experience_details) && (
+                {(analysis.experience_analysis ||
+                  analysis.experience_details) && (
                   <div className="analysis-section">
                     <h3>Experience evidence</h3>
+
                     <p className="muted">
-                      {analysis.experience_analysis.section_found ? "An experience or internship section was detected." : "No experience section was detected."}
-                      {" "}{analysis.experience_analysis.evidence_count ?? 0} evidence item(s) found.
+                      {analysis.experience_analysis?.section_found
+                        ? "An experience or internship section was detected."
+                        : "No experience section was detected."}
+
+                      {" "}
+                      {analysis.experience_analysis?.evidence_count ?? 0}
+                      {" "}evidence item(s) found.
                     </p>
-                    {(analysis.experience_analysis.evidence || []).length > 0 ? (
+
+                    {(analysis.experience_analysis?.evidence || []).length > 0 ? (
                       <ul className="analysis-suggestions">
-                        {analysis.experience_analysis.evidence.map((item, index) => <li key={`experience-${index}`}>{item}</li>)}
+                        {analysis.experience_analysis.evidence.map(
+                          (item, index) => (
+                            <li key={`experience-${index}`}>{item}</li>
+                          )
+                        )}
                       </ul>
-                    ) : <p className="muted">No experience evidence extracted.</p>}
+                    ) : (
+                      <p className="muted">
+                        No experience evidence extracted.
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {analysis.education_analysis && (
                   <div className="analysis-section">
                     <h3>Education analysis</h3>
-                    <p><strong>Qualification status:</strong> {analysis.education_analysis.qualification_status || "Not available"}</p>
+
+                    <p>
+                      <strong>Qualification status:</strong>{" "}
+                      {analysis.education_analysis.qualification_status ||
+                        "Not available"}
+                    </p>
+
                     <div className="analysis-two-column">
                       <div>
                         <h4>Detected degrees</h4>
-                        {(analysis.education_analysis.degrees || []).length > 0 ? <ul>{analysis.education_analysis.degrees.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="muted">No degree detected.</p>}
+
+                        {(analysis.education_analysis.degrees || []).length > 0 ? (
+                          <ul>
+                            {analysis.education_analysis.degrees.map(
+                              (item) => (
+                                <li key={item}>{item}</li>
+                              )
+                            )}
+                          </ul>
+                        ) : (
+                          <p className="muted">No degree detected.</p>
+                        )}
                       </div>
+
                       <div>
                         <h4>Departments</h4>
-                        {(analysis.education_analysis.departments || []).length > 0 ? <ul>{analysis.education_analysis.departments.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="muted">No department detected.</p>}
+
+                        {(analysis.education_analysis.departments || []).length > 0 ? (
+                          <ul>
+                            {analysis.education_analysis.departments.map(
+                              (item) => (
+                                <li key={item}>{item}</li>
+                              )
+                            )}
+                          </ul>
+                        ) : (
+                          <p className="muted">
+                            No department detected.
+                          </p>
+                        )}
                       </div>
                     </div>
-                    {(analysis.education_analysis.graduation_years || []).length > 0 && (
-                      <p><strong>Graduation year(s):</strong> {analysis.education_analysis.graduation_years.join(", ")}</p>
+
+                    {(analysis.education_analysis.graduation_years || [])
+                      .length > 0 && (
+                      <p>
+                        <strong>Graduation year(s):</strong>{" "}
+                        {analysis.education_analysis.graduation_years.join(", ")}
+                      </p>
                     )}
-                    {(analysis.education_analysis.matching_degrees || []).length > 0 && (
-                      <p><strong>Matching required degrees:</strong> {analysis.education_analysis.matching_degrees.join(", ")}</p>
+
+                    {(analysis.education_analysis.matching_degrees || [])
+                      .length > 0 && (
+                      <p>
+                        <strong>Matching required degrees:</strong>{" "}
+                        {analysis.education_analysis.matching_degrees.join(", ")}
+                      </p>
                     )}
                   </div>
                 )}
@@ -1846,24 +2457,71 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                 {analysis.certification_analysis && (
                   <div className="analysis-section">
                     <h3>Certification analysis</h3>
+
                     <div className="analysis-score-grid">
                       <div className="analysis-score-card">
                         <span>Detected items</span>
-                        <strong>{analysis.certification_analysis.certification_count ?? (analysis.certification_analysis.detected_certifications || []).length}</strong>
+
+                        <strong>
+                          {analysis.certification_analysis.certification_count ??
+                            (analysis.certification_analysis.detected_certifications || [])
+                              .length}
+                        </strong>
                       </div>
+
                       <div className="analysis-score-card">
                         <span>Job-relevant items</span>
-                        <strong>{analysis.certification_analysis.relevant_count ?? (analysis.certification_analysis.job_relevant_certifications || []).length}</strong>
+
+                        <strong>
+                          {analysis.certification_analysis.relevant_count ??
+                            (analysis.certification_analysis.job_relevant_certifications || [])
+                              .length}
+                        </strong>
                       </div>
                     </div>
-                    <p><strong>Detected certifications / keywords:</strong></p>
-                    {(analysis.certification_analysis.detected_certifications || []).length > 0 ? (
-                      <div className="skill-list">{analysis.certification_analysis.detected_certifications.map((item) => <span className="skill-tag" key={item}>{item}</span>)}</div>
-                    ) : <p className="muted">No certification items detected.</p>}
-                    {(analysis.certification_analysis.job_relevant_certifications || []).length > 0 && (
+
+                    <p>
+                      <strong>
+                        Detected certifications / keywords:
+                      </strong>
+                    </p>
+
+                    {(analysis.certification_analysis.detected_certifications || [])
+                      .length > 0 ? (
+                      <div className="skill-list">
+                        {analysis.certification_analysis.detected_certifications.map(
+                          (item) => (
+                            <span className="skill-tag" key={item}>
+                              {item}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    ) : (
+                      <p className="muted">
+                        No certification items detected.
+                      </p>
+                    )}
+
+                    {(analysis.certification_analysis.job_relevant_certifications || [])
+                      .length > 0 && (
                       <>
-                        <p><strong>Relevant to this job:</strong></p>
-                        <div className="skill-list">{analysis.certification_analysis.job_relevant_certifications.map((item) => <span className="skill-tag matched" key={item}>{item}</span>)}</div>
+                        <p>
+                          <strong>Relevant to this job:</strong>
+                        </p>
+
+                        <div className="skill-list">
+                          {analysis.certification_analysis.job_relevant_certifications.map(
+                            (item) => (
+                              <span
+                                className="skill-tag matched"
+                                key={item}
+                              >
+                                {item}
+                              </span>
+                            )
+                          )}
+                        </div>
                       </>
                     )}
                   </div>
@@ -1872,52 +2530,100 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                 {analysis.score_breakdown && (
                   <div className="analysis-section">
                     <h3>How your score was calculated</h3>
+
                     <div className="analysis-score-grid">
                       <div className="analysis-score-card">
-                        <span>Skill contribution ({analysis.score_breakdown.skill_weight ?? 0}%)</span>
-                        <strong>{Number(analysis.score_breakdown.skill_contribution ?? 0).toFixed(2)}</strong>
+                        <span>
+                          Skill contribution (
+                          {analysis.score_breakdown.skill_weight ?? 0}%)
+                        </span>
+
+                        <strong>
+                          {Number(
+                            analysis.score_breakdown.skill_contribution ?? 0
+                          ).toFixed(2)}
+                        </strong>
                       </div>
+
                       <div className="analysis-score-card">
-                        <span>Text contribution ({analysis.score_breakdown.similarity_weight ?? 0}%)</span>
-                        <strong>{Number(analysis.score_breakdown.similarity_contribution ?? 0).toFixed(2)}</strong>
+                        <span>
+                          Text contribution (
+                          {analysis.score_breakdown.similarity_weight ?? 0}%)
+                        </span>
+
+                        <strong>
+                          {Number(
+                            analysis.score_breakdown.similarity_contribution ?? 0
+                          ).toFixed(2)}
+                        </strong>
                       </div>
+
                       <div className="analysis-score-card">
                         <span>Final score</span>
-                        <strong>{Number(analysis.score_breakdown.final_score ?? analysis.match_score ?? 0).toFixed(2)}%</strong>
+
+                        <strong>
+                          {Number(
+                            analysis.score_breakdown.final_score ??
+                            analysis.match_score ??
+                            0
+                          ).toFixed(2)}%
+                        </strong>
                       </div>
                     </div>
-                    <p className="tiny">The displayed score follows the weighting method used by the backend analysis.</p>
+
+                    <p className="tiny">
+                      The displayed score follows the weighting method used by the backend analysis.
+                    </p>
                   </div>
                 )}
 
                 <div className="analysis-section analysis-recommendation">
                   <h3>Overall recommendation</h3>
-                  <p>{analysis.recommendation || "Review the matched and missing skills before applying."}</p>
+
+                  <p>
+                    {analysis.recommendation ||
+                      "Review the matched and missing skills before applying."}
+                  </p>
                 </div>
 
                 <div className="analysis-section">
                   <h3>Improvement suggestions</h3>
-                  {(analysis.suggestions || analysis.improvement_suggestions || []).length > 0 ? (
+
+                  {(analysis.suggestions ||
+                    analysis.improvement_suggestions ||
+                    []).length > 0 ? (
                     <ul className="analysis-suggestions">
-                      {(analysis.suggestions || analysis.improvement_suggestions || []).map((suggestion, index) => (
-                        <li key={`${index}-${suggestion}`}>{suggestion}</li>
+                      {(analysis.suggestions ||
+                        analysis.improvement_suggestions ||
+                        []).map((suggestion, index) => (
+                        <li key={`${index}-${suggestion}`}>
+                          {suggestion}
+                        </li>
                       ))}
                     </ul>
-                  ) : <p className="muted">No additional suggestions were returned.</p>}
+                  ) : (
+                    <p className="muted">
+                      No additional suggestions were returned.
+                    </p>
+                  )}
                 </div>
 
                 <p className="analysis-disclaimer">
-                  {analysis.disclaimer || "This score is an estimate based on recognized skill keywords and text similarity. It is not an ATS score, a guarantee of shortlisting, or proof of actual skill proficiency. Review the job requirements and ensure your resume accurately represents your experience."}
+                  {analysis.disclaimer ||
+                    "This score is an estimate based on recognized skill keywords and text similarity. It is not an ATS score, a guarantee of shortlisting, or proof of actual skill proficiency. Review the job requirements and ensure your resume accurately represents your experience."}
                 </p>
-                {analysis.analysis_version && <p className="tiny">Analysis version: {analysis.analysis_version}</p>}
+
+                {analysis.analysis_version && (
+                  <p className="tiny">
+                    Analysis version: {analysis.analysis_version}
+                  </p>
+                )}
               </div>
             )}
           </section>
         )}
 
-        {/* ---------------------------------------- */}
         {/* PLACEMENT PREDICTOR */}
-        {/* ---------------------------------------- */}
 
         {active === "Placement Predictor" && !isStaff && (
           <section className="panel content-panel">
@@ -1941,6 +2647,7 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
               ].map(([name, label, value]) => (
                 <label key={name}>
                   {label}
+
                   <input
                     name={name}
                     type="number"
@@ -1963,29 +2670,51 @@ setNotice("Resume PDF uploaded and text extracted successfully.");
                 <h3>
                   Model estimate: {prediction.prediction}
                 </h3>
+
                 <p>
                   Estimated probability: {prediction.probability}%
                 </p>
+
                 <small>{prediction.warning}</small>
               </div>
             )}
           </section>
         )}
 
-       {/* ---------------------------------------- */}
-{/* MOCK INTERVIEW */}
-{/* ---------------------------------------- */}
+        {/* MOCK INTERVIEW */}
 
-{active === "Mock Interview" && !isStaff && (
-  <VoiceInterview />
-)}
+        {active === "Mock Interview" && !isStaff && (
+          <VoiceInterview />
+        )}
 
         {/* INTERVIEW ANALYTICS */}
+
         {active === "Interview Analytics" && !isStaff && (
           <InterviewAnalytics />
         )}
+
+        {/* PREPARATION TRACKER */}
+
         {active === "Preparation Tracker" && !isStaff && (
           <PreparationTracker />
+        )}
+
+        {/* APTITUDE PREPARATION */}
+
+        {active === "Aptitude Preparation" && !isStaff && (
+          <AptitudePreparation />
+        )}
+
+        {/* DSA CODING PRACTICE */}
+
+        {active === "DSA Coding Practice" && !isStaff && (
+          <DSACodingPractice />
+        )}
+
+        {/* NOTIFICATIONS */}
+
+        {active === "Notifications" && !isStaff && (
+          <Notifications />
         )}
       </main>
     </div>
