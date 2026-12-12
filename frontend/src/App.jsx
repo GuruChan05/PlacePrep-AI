@@ -506,32 +506,52 @@ function App() {
     setSelectedResumeFile("");
 
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      const pageTexts = [];
+      
+const arrayBuffer = await file.arrayBuffer();
+const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+const pageTexts = [];
 
-      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-        const page = await pdf.getPage(pageNumber);
-        const textContent = await page.getTextContent();
-        const pageText = textContent.items
-          .map((item) => ("str" in item ? item.str : ""))
-          .filter(Boolean)
-          .join(" ");
+for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+  const page = await pdf.getPage(pageNumber);
+  const textContent = await page.getTextContent();
 
-        pageTexts.push(pageText);
-      }
+  let pageText = "";
+  let previousY = null;
 
-      const extractedText = pageTexts.join("\n").trim();
+  for (const item of textContent.items) {
+    if (!("str" in item) || !item.str.trim()) continue;
 
-      if (!extractedText) {
-        throw new Error(
-          "No readable text was found in this PDF. If it is a scanned image, please use a text-based PDF or paste the resume text manually."
-        );
-      }
+    const currentY = item.transform?.[5];
 
-      setResumeText(extractedText);
-      setSelectedResumeFile(file.name);
-      setNotice("Resume PDF uploaded and text extracted successfully.");
+    if (
+      previousY !== null &&
+      currentY !== undefined &&
+      Math.abs(previousY - currentY) > 2
+    ) {
+      pageText += "\n";
+    } else if (pageText && !pageText.endsWith("\n")) {
+      pageText += " ";
+    }
+
+    pageText += item.str;
+    previousY = currentY ?? previousY;
+  }
+
+  pageTexts.push(pageText);
+}
+
+const extractedText = pageTexts.join("\n").trim();
+
+if (!extractedText) {
+  throw new Error(
+    "No readable text was found in this PDF. Please use a text-based PDF or paste your resume manually."
+  );
+}
+
+setResumeText(extractedText);
+setSelectedResumeFile(file.name);
+setNotice("Resume PDF uploaded and text extracted successfully.");
+
     } catch (error) {
       setNotice(
         error?.message || "Unable to read this PDF. Please try another PDF file."
@@ -556,6 +576,9 @@ function App() {
     setAnalysis(null);
 
     try {
+        console.log("ACTUAL RESUME TEXT SENT TO API:");
+        console.log(resumeText);
+
       const response = await fetch(`${API}/api/ml/resume-match`, {
         method: "POST",
         headers: {
@@ -1767,8 +1790,8 @@ function App() {
                   </div>
                 )}
 
-                {analysis.project_analysis && (
-                  <div className="analysis-section">
+                 {(analysis.project_analysis || analysis.project_details) && (
+                    <div className="analysis-section">
                     <h3>Project evidence</h3>
                     <p className="muted">
                       {analysis.project_analysis.section_found ? "A project section was detected in your resume." : "No project section was detected."}
@@ -1782,7 +1805,7 @@ function App() {
                   </div>
                 )}
 
-                {analysis.experience_analysis && (
+                {(analysis.experience_analysis || analysis.experience_details) && (
                   <div className="analysis-section">
                     <h3>Experience evidence</h3>
                     <p className="muted">
