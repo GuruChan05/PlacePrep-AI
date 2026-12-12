@@ -521,7 +521,7 @@ function App() {
         pageTexts.push(pageText);
       }
 
-      const extractedText = pageTexts.join("\\n").trim();
+      const extractedText = pageTexts.join("\n").trim();
 
       if (!extractedText) {
         throw new Error(
