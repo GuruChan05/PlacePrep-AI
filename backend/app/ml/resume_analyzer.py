@@ -164,6 +164,7 @@ def calculate_text_similarity(resume_text, job_description):
 # 4. RESUME SECTION EXTRACTION
 # =====================================================
 
+
 def extract_resume_section(text, section_names):
 
     lines = [
@@ -172,11 +173,18 @@ def extract_resume_section(text, section_names):
         if line.strip()
     ]
 
-    normalized_names = [
-        name.lower() for name in section_names
-    ]
+    normalize_heading = lambda value: re.sub(
+        r"[^a-z0-9 ]",
+        "",
+        value.lower()
+    ).strip()
 
-    other_headings = [
+    target_names = {
+        normalize_heading(name)
+        for name in section_names
+    }
+
+    all_headings = {
         "education",
         "skills",
         "technical skills",
@@ -194,43 +202,42 @@ def extract_resume_section(text, section_names):
         "responsibilities",
         "summary",
         "profile",
-        "objective"
-    ]
+        "objective",
+        "career objective",
+        "additional information"
+    }
+
+    normalized_all_headings = {
+        normalize_heading(name)
+        for name in all_headings
+    }
 
     found_section = False
     collected = []
 
     for line in lines:
 
-        heading = re.sub(
-            r"[:\-\s]+$",
-            "",
-            line.lower()
-        ).strip()
+        heading = normalize_heading(line)
 
-        is_heading = (
-            len(heading) < 60
-            and heading in other_headings
-        )
+        # Also handle headings followed by a colon or other symbols.
+        heading = re.sub(r"\s+", " ", heading)
 
-        if not found_section:
+        if heading in target_names:
+            found_section = True
+            continue
 
-            if heading in normalized_names:
-                found_section = True
+        if heading in normalized_all_headings:
+
+            if found_section:
+                break
 
             continue
 
-        if is_heading:
-            break
-
-        collected.append(line)
+        if found_section:
+            collected.append(line)
 
     return "\n".join(collected)
 
-
-# =====================================================
-# 5. EVIDENCE EXTRACTION
-# =====================================================
 
 def extract_evidence(text, keywords):
 
@@ -240,18 +247,19 @@ def extract_evidence(text, keywords):
 
         cleaned = line.strip()
 
-        if len(cleaned) < 15:
+        if len(cleaned) < 10:
             continue
 
         normalized = cleaned.lower()
 
         if any(
-            keyword in normalized
+            keyword.lower() in normalized
             for keyword in keywords
         ):
             results.append(cleaned)
 
     return results[:8]
+
 
 
 # =====================================================
