@@ -1654,7 +1654,7 @@ function App() {
                     <p className="eyebrow">PLACEPREP AI · RESUME INTELLIGENCE</p>
                     <h2>Resume Analysis Report</h2>
                     <p className="muted">
-                      A comparison of the skills and text in your resume against the job description.
+                      A detailed comparison of your resume with the job description.
                     </p>
                   </div>
                   <div className="resume-overall-score">
@@ -1666,7 +1666,7 @@ function App() {
                 <div className="analysis-score-grid">
                   <div className="analysis-score-card">
                     <span>Technical skill coverage</span>
-                    <strong>{Number(analysis.skill_match_percentage ?? 0).toFixed(1)}%</strong>
+                    <strong>{Number(analysis.skill_coverage ?? analysis.skill_match_percentage ?? 0).toFixed(1)}%</strong>
                   </div>
                   <div className="analysis-score-card">
                     <span>Text similarity</span>
@@ -1692,7 +1692,7 @@ function App() {
                 </div>
 
                 <div className="analysis-section">
-                  <h3>Skills mentioned in the job but not detected in your resume</h3>
+                  <h3>Skills to review</h3>
                   {(analysis.missing_skills || []).length > 0 ? (
                     <div className="skill-list">
                       {analysis.missing_skills.map((skill) => (
@@ -1700,11 +1700,9 @@ function App() {
                       ))}
                     </div>
                   ) : (
-                    <p className="muted">No missing skills from the analyzer's recognized skill list.</p>
+                    <p className="muted">No missing skills were identified from the analyzer's recognized skill list.</p>
                   )}
-                  <p className="tiny">
-                    These are suggestions to review, not proof that you lack these skills.
-                  </p>
+                  <p className="tiny">These are suggestions to review, not proof that you lack these skills.</p>
                 </div>
 
                 <div className="analysis-two-column">
@@ -1716,11 +1714,8 @@ function App() {
                           <span className="skill-tag" key={skill}>{skill}</span>
                         ))}
                       </div>
-                    ) : (
-                      <p className="muted">No recognized skills detected.</p>
-                    )}
+                    ) : <p className="muted">No recognized skills detected.</p>}
                   </div>
-
                   <div className="analysis-section">
                     <h3>Skills detected in the job description</h3>
                     {(analysis.job_detected_skills || []).length > 0 ? (
@@ -1729,11 +1724,148 @@ function App() {
                           <span className="skill-tag" key={skill}>{skill}</span>
                         ))}
                       </div>
-                    ) : (
-                      <p className="muted">No recognized skills detected.</p>
-                    )}
+                    ) : <p className="muted">No recognized skills detected.</p>}
                   </div>
                 </div>
+
+                {analysis.job_role_analysis && (
+                  <div className="analysis-section">
+                    <h3>Job role compatibility</h3>
+                    <div className="analysis-score-grid">
+                      <div className="analysis-score-card">
+                        <span>Detected role</span>
+                        <strong>{analysis.job_role_analysis.detected_job_role || "Not identified"}</strong>
+                      </div>
+                      <div className="analysis-score-card">
+                        <span>Role skill match</span>
+                        <strong>{Number(analysis.job_role_analysis.role_match_percentage ?? 0).toFixed(1)}%</strong>
+                      </div>
+                      <div className="analysis-score-card">
+                        <span>Role alignment</span>
+                        <strong>{analysis.job_role_analysis.role_match_status || "Not available"}</strong>
+                      </div>
+                    </div>
+                    <p className="muted">
+                      {analysis.job_role_analysis.matched_role_skill_count ?? 0} of {analysis.job_role_analysis.required_role_skill_count ?? 0} role-related skills matched.
+                    </p>
+                    {Array.isArray(analysis.job_role_analysis.matched_role_skills) && analysis.job_role_analysis.matched_role_skills.length > 0 && (
+                      <>
+                        <h4>Matched role skills</h4>
+                        <div className="skill-list">
+                          {analysis.job_role_analysis.matched_role_skills.map((skill) => <span className="skill-tag matched" key={skill}>✓ {skill}</span>)}
+                        </div>
+                      </>
+                    )}
+                    {Array.isArray(analysis.job_role_analysis.missing_role_skills) && analysis.job_role_analysis.missing_role_skills.length > 0 && (
+                      <>
+                        <h4>Role skills to review</h4>
+                        <div className="skill-list">
+                          {analysis.job_role_analysis.missing_role_skills.map((skill) => <span className="skill-tag missing" key={skill}>＋ {skill}</span>)}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {analysis.project_analysis && (
+                  <div className="analysis-section">
+                    <h3>Project evidence</h3>
+                    <p className="muted">
+                      {analysis.project_analysis.section_found ? "A project section was detected in your resume." : "No project section was detected."}
+                      {" "}{analysis.project_analysis.evidence_count ?? 0} evidence item(s) found.
+                    </p>
+                    {(analysis.project_analysis.evidence || []).length > 0 ? (
+                      <ul className="analysis-suggestions">
+                        {analysis.project_analysis.evidence.map((item, index) => <li key={`project-${index}`}>{item}</li>)}
+                      </ul>
+                    ) : <p className="muted">No project evidence extracted.</p>}
+                  </div>
+                )}
+
+                {analysis.experience_analysis && (
+                  <div className="analysis-section">
+                    <h3>Experience evidence</h3>
+                    <p className="muted">
+                      {analysis.experience_analysis.section_found ? "An experience or internship section was detected." : "No experience section was detected."}
+                      {" "}{analysis.experience_analysis.evidence_count ?? 0} evidence item(s) found.
+                    </p>
+                    {(analysis.experience_analysis.evidence || []).length > 0 ? (
+                      <ul className="analysis-suggestions">
+                        {analysis.experience_analysis.evidence.map((item, index) => <li key={`experience-${index}`}>{item}</li>)}
+                      </ul>
+                    ) : <p className="muted">No experience evidence extracted.</p>}
+                  </div>
+                )}
+
+                {analysis.education_analysis && (
+                  <div className="analysis-section">
+                    <h3>Education analysis</h3>
+                    <p><strong>Qualification status:</strong> {analysis.education_analysis.qualification_status || "Not available"}</p>
+                    <div className="analysis-two-column">
+                      <div>
+                        <h4>Detected degrees</h4>
+                        {(analysis.education_analysis.degrees || []).length > 0 ? <ul>{analysis.education_analysis.degrees.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="muted">No degree detected.</p>}
+                      </div>
+                      <div>
+                        <h4>Departments</h4>
+                        {(analysis.education_analysis.departments || []).length > 0 ? <ul>{analysis.education_analysis.departments.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="muted">No department detected.</p>}
+                      </div>
+                    </div>
+                    {(analysis.education_analysis.graduation_years || []).length > 0 && (
+                      <p><strong>Graduation year(s):</strong> {analysis.education_analysis.graduation_years.join(", ")}</p>
+                    )}
+                    {(analysis.education_analysis.matching_degrees || []).length > 0 && (
+                      <p><strong>Matching required degrees:</strong> {analysis.education_analysis.matching_degrees.join(", ")}</p>
+                    )}
+                  </div>
+                )}
+
+                {analysis.certification_analysis && (
+                  <div className="analysis-section">
+                    <h3>Certification analysis</h3>
+                    <div className="analysis-score-grid">
+                      <div className="analysis-score-card">
+                        <span>Detected items</span>
+                        <strong>{analysis.certification_analysis.certification_count ?? (analysis.certification_analysis.detected_certifications || []).length}</strong>
+                      </div>
+                      <div className="analysis-score-card">
+                        <span>Job-relevant items</span>
+                        <strong>{analysis.certification_analysis.relevant_count ?? (analysis.certification_analysis.job_relevant_certifications || []).length}</strong>
+                      </div>
+                    </div>
+                    <p><strong>Detected certifications / keywords:</strong></p>
+                    {(analysis.certification_analysis.detected_certifications || []).length > 0 ? (
+                      <div className="skill-list">{analysis.certification_analysis.detected_certifications.map((item) => <span className="skill-tag" key={item}>{item}</span>)}</div>
+                    ) : <p className="muted">No certification items detected.</p>}
+                    {(analysis.certification_analysis.job_relevant_certifications || []).length > 0 && (
+                      <>
+                        <p><strong>Relevant to this job:</strong></p>
+                        <div className="skill-list">{analysis.certification_analysis.job_relevant_certifications.map((item) => <span className="skill-tag matched" key={item}>{item}</span>)}</div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {analysis.score_breakdown && (
+                  <div className="analysis-section">
+                    <h3>How your score was calculated</h3>
+                    <div className="analysis-score-grid">
+                      <div className="analysis-score-card">
+                        <span>Skill contribution ({analysis.score_breakdown.skill_weight ?? 0}%)</span>
+                        <strong>{Number(analysis.score_breakdown.skill_contribution ?? 0).toFixed(2)}</strong>
+                      </div>
+                      <div className="analysis-score-card">
+                        <span>Text contribution ({analysis.score_breakdown.similarity_weight ?? 0}%)</span>
+                        <strong>{Number(analysis.score_breakdown.similarity_contribution ?? 0).toFixed(2)}</strong>
+                      </div>
+                      <div className="analysis-score-card">
+                        <span>Final score</span>
+                        <strong>{Number(analysis.score_breakdown.final_score ?? analysis.match_score ?? 0).toFixed(2)}%</strong>
+                      </div>
+                    </div>
+                    <p className="tiny">The displayed score follows the weighting method used by the backend analysis.</p>
+                  </div>
+                )}
 
                 <div className="analysis-section analysis-recommendation">
                   <h3>Overall recommendation</h3>
@@ -1742,23 +1874,19 @@ function App() {
 
                 <div className="analysis-section">
                   <h3>Improvement suggestions</h3>
-                  {(analysis.improvement_suggestions || []).length > 0 ? (
+                  {(analysis.suggestions || analysis.improvement_suggestions || []).length > 0 ? (
                     <ul className="analysis-suggestions">
-                      {analysis.improvement_suggestions.map((suggestion, index) => (
+                      {(analysis.suggestions || analysis.improvement_suggestions || []).map((suggestion, index) => (
                         <li key={`${index}-${suggestion}`}>{suggestion}</li>
                       ))}
                     </ul>
-                  ) : (
-                    <p className="muted">No additional suggestions were returned.</p>
-                  )}
+                  ) : <p className="muted">No additional suggestions were returned.</p>}
                 </div>
 
                 <p className="analysis-disclaimer">
-                  This score is an estimate based on recognized skill keywords and text similarity. It is not an ATS score, a guarantee of shortlisting, or proof of actual skill proficiency. Review the job requirements and ensure your resume accurately represents your experience.
+                  {analysis.disclaimer || "This score is an estimate based on recognized skill keywords and text similarity. It is not an ATS score, a guarantee of shortlisting, or proof of actual skill proficiency. Review the job requirements and ensure your resume accurately represents your experience."}
                 </p>
-                {analysis.analysis_method && (
-                  <p className="tiny">Analysis method: {analysis.analysis_method}</p>
-                )}
+                {analysis.analysis_version && <p className="tiny">Analysis version: {analysis.analysis_version}</p>}
               </div>
             )}
           </section>

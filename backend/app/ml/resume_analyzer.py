@@ -1,11 +1,16 @@
+
 import re
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+
 from app.ml.education_analyzer import (
     analyze_education,
     analyze_certifications
 )
+
+from app.ml.job_role_matcher import analyze_job_role
+
 
 # =====================================================
 # 1. TECHNICAL SKILL DATABASE
@@ -28,10 +33,15 @@ SKILL_ALIASES = {
     "Django": ["django"],
     "Flask": ["flask"],
     "Spring Boot": ["spring boot", "springboot"],
+
     "REST API": [
-        "rest api", "rest apis", "restful api",
-        "restful apis", "restful services"
+        "rest api",
+        "rest apis",
+        "restful api",
+        "restful apis",
+        "restful services"
     ],
+
     "GraphQL": ["graphql"],
     "SQL": ["sql", "structured query language"],
     "MySQL": ["mysql"],
@@ -41,12 +51,17 @@ SKILL_ALIASES = {
     "Oracle Database": ["oracle database", "oracle db"],
     "Machine Learning": ["machine learning", "ml"],
     "Deep Learning": ["deep learning"],
+
     "Artificial Intelligence": [
-        "artificial intelligence", "ai"
+        "artificial intelligence",
+        "ai"
     ],
+
     "Natural Language Processing": [
-        "natural language processing", "nlp"
+        "natural language processing",
+        "nlp"
     ],
+
     "TensorFlow": ["tensorflow"],
     "PyTorch": ["pytorch"],
     "Scikit-learn": ["scikit-learn", "sklearn"],
@@ -71,6 +86,7 @@ SKILL_ALIASES = {
     "Figma": ["figma"],
     "Postman": ["postman"],
     "Jenkins": ["jenkins"],
+
     "CI/CD": [
         "ci/cd",
         "continuous integration",
@@ -325,7 +341,57 @@ def analyze_experience(resume_text):
 
 
 # =====================================================
-# 8. MAIN RESUME ANALYSIS
+# 8. SCORE BREAKDOWN
+# =====================================================
+
+def calculate_score_breakdown(
+    skill_coverage,
+    text_similarity,
+    overall_match,
+    has_job_skills
+):
+
+    if has_job_skills:
+
+        skill_weight = 80
+        similarity_weight = 20
+
+        skill_contribution = round(
+            skill_coverage * 0.80,
+            2
+        )
+
+        similarity_contribution = round(
+            text_similarity * 0.20,
+            2
+        )
+
+    else:
+
+        # Existing fallback:
+        # When no job skills are detected,
+        # the final score uses text similarity alone.
+
+        skill_weight = 0
+        similarity_weight = 100
+
+        skill_contribution = 0.0
+        similarity_contribution = round(
+            text_similarity,
+            2
+        )
+
+    return {
+        "skill_weight": skill_weight,
+        "similarity_weight": similarity_weight,
+        "skill_contribution": skill_contribution,
+        "similarity_contribution": similarity_contribution,
+        "final_score": round(overall_match, 2)
+    }
+
+
+# =====================================================
+# 9. MAIN RESUME ANALYSIS
 # =====================================================
 
 def analyze_resume(resume_text, job_description):
@@ -335,12 +401,18 @@ def analyze_resume(resume_text, job_description):
             "Resume text and job description are required."
         )
 
+    # ---------------------------------------------
     # Extract technical skills
+    # ---------------------------------------------
+
     resume_skills = extract_skills(resume_text)
 
     job_skills = extract_skills(job_description)
 
+    # ---------------------------------------------
     # Compare skills
+    # ---------------------------------------------
+
     matched_skills = sorted(
         set(resume_skills).intersection(
             set(job_skills)
@@ -353,7 +425,10 @@ def analyze_resume(resume_text, job_description):
         )
     )
 
+    # ---------------------------------------------
     # Calculate skill coverage
+    # ---------------------------------------------
+
     if job_skills:
 
         skill_coverage = (
@@ -361,15 +436,22 @@ def analyze_resume(resume_text, job_description):
         ) * 100
 
     else:
+
         skill_coverage = 0.0
 
+    # ---------------------------------------------
     # Calculate text similarity
+    # ---------------------------------------------
+
     text_similarity = calculate_text_similarity(
         resume_text,
         job_description
     )
 
+    # ---------------------------------------------
     # Existing 80:20 scoring formula
+    # ---------------------------------------------
+
     if job_skills:
 
         overall_match = (
@@ -378,24 +460,63 @@ def analyze_resume(resume_text, job_description):
         )
 
     else:
+
         overall_match = text_similarity
 
+    # ---------------------------------------------
     # Analyze projects and experience
-    project_analysis = analyze_projects(resume_text)
+    # ---------------------------------------------
 
-    experience_analysis = analyze_experience(resume_text)
+    project_analysis = analyze_projects(
+        resume_text
+    )
+
+    experience_analysis = analyze_experience(
+        resume_text
+    )
+
+    # ---------------------------------------------
+    # Education analysis
+    # ---------------------------------------------
 
     education_analysis = analyze_education(
-    resume_text,
-    job_description
-)
+        resume_text,
+        job_description
+    )
+
+    # ---------------------------------------------
+    # Certification analysis
+    # ---------------------------------------------
 
     certification_analysis = analyze_certifications(
-    resume_text,
-    job_description
-)
+        resume_text,
+        job_description
+    )
 
+    # ---------------------------------------------
+    # Intelligent job-role analysis
+    # ---------------------------------------------
+
+    job_role_analysis = analyze_job_role(
+        resume_text,
+        job_description
+    )
+
+    # ---------------------------------------------
+    # Stage 5: Score breakdown
+    # ---------------------------------------------
+
+    score_breakdown = calculate_score_breakdown(
+        skill_coverage=skill_coverage,
+        text_similarity=text_similarity,
+        overall_match=overall_match,
+        has_job_skills=bool(job_skills)
+    )
+
+    # ---------------------------------------------
     # Generate suggestions
+    # ---------------------------------------------
+
     suggestions = []
 
     if missing_skills:
@@ -439,7 +560,10 @@ def analyze_resume(resume_text, job_description):
             "the technologies you used."
         )
 
+    # ---------------------------------------------
     # Generate recommendation
+    # ---------------------------------------------
+
     if not job_skills:
 
         recommendation = (
@@ -469,7 +593,10 @@ def analyze_resume(resume_text, job_description):
             "strengthen relevant technical skills and experience."
         )
 
+    # ---------------------------------------------
     # Final API response
+    # ---------------------------------------------
+
     return {
 
         "match_score": round(overall_match, 2),
@@ -493,12 +620,16 @@ def analyze_resume(resume_text, job_description):
         "project_analysis": project_analysis,
 
         "education_analysis": education_analysis,
-        
+
         "certification_analysis": certification_analysis,
 
         "experience_analysis": experience_analysis,
 
-        "analysis_version": "2.0",
+        "job_role_analysis": job_role_analysis,
+
+        "score_breakdown": score_breakdown,
+
+        "analysis_version": "2.1",
 
         "disclaimer": (
             "This score is an estimate based on recognized skill "
